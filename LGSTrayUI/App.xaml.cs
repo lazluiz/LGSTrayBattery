@@ -46,6 +46,7 @@ public partial class App : Application
 
         builder.Services.AddIDeviceManager<LGSTrayHIDManager>(builder.Configuration);
         builder.Services.AddIDeviceManager<GHubManager>(builder.Configuration);
+        builder.Services.AddSingleton(new BatteryHistoryStore(BatteryHistoryStore.DefaultPath));
         builder.Services.AddSingleton<ILogiDeviceCollection, LogiDeviceCollection>();
 
         builder.Services.AddSingleton<MainTaskbarIconWrapper>();

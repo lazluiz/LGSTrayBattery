@@ -47,6 +47,11 @@ namespace LGSTrayCore
         [NotifyPropertyChangedFor(nameof(ToolTipString))]
         private bool _isStale;
 
+        /// <summary>Hours of use left, from the device's learned drain; null until one drop is measured.</summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ToolTipString))]
+        private TimeSpan? _timeLeft;
+
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(ToolTipString))]
         private DateTimeOffset _lastUpdate = DateTimeOffset.MinValue;
@@ -55,7 +60,7 @@ namespace LGSTrayCore
         {
             get
             {
-                string text = DeviceDisplay.ToolTip(DeviceName, BatteryPercentage, PowerSupplyStatus, (int)(BatteryVoltage * 1000), PluggedInPercentage, IsStale, LastUpdate, DateTimeOffset.Now);
+                string text = DeviceDisplay.ToolTip(DeviceName, BatteryPercentage, PowerSupplyStatus, (int)(BatteryVoltage * 1000), PluggedInPercentage, IsStale, LastUpdate, DateTimeOffset.Now, TimeLeft);
 #if DEBUG
                 text += $" - {LastUpdate}";
 #endif
