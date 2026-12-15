@@ -310,11 +310,13 @@ namespace LGSTrayHID
 
             // Read number of devices on reciever
             ret = await WriteRead10(_devShort, [0x10, 0xFF, 0x81, 0x02, 0x00, 0x00, 0x00], 1000);
-            byte numDeviceFound = 0;
-            if ((ret[2] == 0x81) && (ret[3] == 0x02))
+            int? deviceCount = HidppReplies.ParseReceiverDeviceCount(ret);
+            if (deviceCount == null)
             {
-                numDeviceFound = ret[5];
+                // Not a receiver that answered (e.g. a device connected by cable)
+                return;
             }
+            int numDeviceFound = deviceCount.Value;
 
             if (numDeviceFound > 0)
             {
@@ -339,7 +341,7 @@ namespace LGSTrayHID
 
                 foreach ((_, var device) in _deviceCollection)
                 {
-                    await device.InitAsync();
+                    _ = await device.InitAsync();
                 }
             }
         }

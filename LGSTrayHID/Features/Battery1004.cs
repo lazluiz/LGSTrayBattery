@@ -10,7 +10,7 @@ namespace LGSTrayHID.Features
             Hidpp20 buffer = new byte[7] { 0x10, device.DeviceIdx, device.FeatureMap[0x1004], 0x10 | HidppDevices.SW_ID, 0x00, 0x00, 0x00 };
             Hidpp20 ret = await device.Parent.WriteRead20(device.Parent.DevShort, buffer);
 
-            if (ret.Length == 0) { return null; }
+            if (!ret.HasParams(3)) { return null; }
 
             int mv = -1;
             double batPercent = ret.GetParam(0);

@@ -15,7 +15,10 @@
 
         public byte this[int index] => _data[index];
 
-        public int Length => _data.Length;
+        public int Length => _data?.Length ?? 0;
+
+        /// <summary>True when the report is long enough to hold <paramref name="count"/> parameter bytes.</summary>
+        public bool HasParams(int count) => Length >= 4 + count;
 
         public byte GetDeviceIdx()
         {

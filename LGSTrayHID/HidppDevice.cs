@@ -40,7 +40,28 @@ namespace LGSTrayHID
             _deviceIdx = deviceIdx;
         }
 
-        public async Task InitAsync()
+        /// <summary>
+        /// Builds the feature id → index map from the IFeatureSet enumeration replies, where
+        /// <c>replies[i]</c> answers index <c>i</c>. Null if any reply is missing or truncated,
+        /// so a partial enumeration never becomes the device's map.
+        /// </summary>
+        internal static Dictionary<ushort, byte>? BuildFeatureMap(IReadOnlyList<Hidpp20> replies)
+        {
+            Dictionary<ushort, byte> map = [];
+            for (int i = 0; i < replies.Count; i++)
+            {
+                if (!HidppReplies.TryParseFeatureId(replies[i], out ushort featureId)) { return null; }
+                map[featureId] = (byte)i;
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// Discovers the device's features and identity. Returns false when the device didn't
+        /// answer completely, leaving the caller to retry; true once the device is set up
+        /// (including devices that are ignored, such as disabled or nameless ones).
+        /// </summary>
+        public async Task<bool> InitAsync()
         {
             await _initSemaphore.WaitAsync();
             try
@@ -65,26 +86,32 @@ namespace LGSTrayHID
                     if (successCount >= successThresh) { break; }
                 }
 
-                if (successCount < successThresh) { return; }
+                if (successCount < successThresh) { return false; }
 
                 // Find 0x0001 IFeatureSet
                 ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, 0x00, 0x00 | SW_ID, 0x00, 0x01, 0x00 });
-                _featureMap[0x0001] = ret.GetParam(0);
+                if (!HidppReplies.TryParseFeatureIndex(ret, out byte featureSetIdx)) { return false; }
 
                 // Get Feature Count
-                ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, _featureMap[0x0001], 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                if (!ret.HasParams(1)) { return false; }
                 int featureCount = ret.GetParam(0);
 
                 // Enumerate Features
+                List<Hidpp20> replies = [];
                 for (byte i = 0; i <= featureCount; i++)
                 {
-                    ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, _featureMap[0x0001], 0x10 | SW_ID, i, 0x00, 0x00 });
-                    ushort featureId = (ushort)((ret.GetParam(0) << 8) + ret.GetParam(1));
-
-                    _featureMap[featureId] = i;
+                    replies.Add(await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x10 | SW_ID, i, 0x00, 0x00 }));
                 }
 
-                await InitPopulateAsync();
+                var map = BuildFeatureMap(replies);
+                if (map == null) { return false; }
+
+                _featureMap.Clear();
+                foreach (var (id, idx) in map) { _featureMap[id] = idx; }
+                _featureMap[0x0001] = featureSetIdx;
+
+                return await InitPopulateAsync();
             }
             finally
             {
@@ -93,7 +120,7 @@ namespace LGSTrayHID
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE0018:Inline variable declaration")]
-        private async Task InitPopulateAsync()
+        private async Task<bool> InitPopulateAsync()
         {
             Hidpp20 ret;
             byte featureId;
@@ -102,6 +129,7 @@ namespace LGSTrayHID
             if (_featureMap.TryGetValue(0x0005, out featureId))
             {
                 ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                if (!ret.HasParams(1)) { return false; }
                 int nameLength = ret.GetParam(0);
 
                 string name = "";
@@ -109,6 +137,7 @@ namespace LGSTrayHID
                 while (name.Length < nameLength)
                 {
                     ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x10 | SW_ID, (byte)name.Length, 0x00, 0x00 });
+                    if (!ret.HasParams(1)) { return false; }
                     name += Encoding.UTF8.GetString(ret.GetParams());
                 }
 
@@ -119,22 +148,24 @@ namespace LGSTrayHID
                     if (DeviceName.Contains(tag))
                     {
                         Log.WriteLine($"{DeviceName} is marked as disabled");
-                        return;
+                        return true;
                     }
                 };
 
                 ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 });
+                if (!ret.HasParams(1)) { return false; }
                 DeviceType = ret.GetParam(0);
             }
             else
             {
                 // Device does not have a name/Hidpp error ignore it
-                return;
+                return true;
             }
 
             if (_featureMap.TryGetValue(0x0003, out featureId))
             {
                 ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                if (!ret.HasParams(15)) { return false; }
 
                 string unitId = BitConverter.ToString(ret.GetParams().ToArray(), 1, 4).Replace("-", string.Empty);
                 string modelId = BitConverter.ToString(ret.GetParams().ToArray(), 7, 5).Replace("-", string.Empty);
@@ -144,6 +175,7 @@ namespace LGSTrayHID
                 if (serialNumberSupported)
                 {
                     ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 });
+                    if (!ret.HasParams(11)) { return false; }
                     serialNumber = BitConverter.ToString(ret.GetParams().ToArray(), 0, 11).Replace("-", string.Empty);
                 }
 
@@ -210,6 +242,8 @@ namespace LGSTrayHID
                     await Task.Delay(GlobalSettings.settings.RetryTime * 1000);
                 }
             });
+
+            return true;
         }
 
         public async Task UpdateBattery(bool forceIpcUpdate = false)
