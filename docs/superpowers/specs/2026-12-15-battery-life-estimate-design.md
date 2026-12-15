@@ -34,9 +34,13 @@ unplugs, not hours later.
 - **Measuring.** While a native device is discharging, the tray keeps an anchor: the level it
   started from and the use time accumulated since. Each reading adds the gap since the previous
   reading if that gap is within the threshold. When the level reaches anchor − 5 or lower, the use
-  time is recorded as one sample (hours per 5%) and the anchor moves to the current reading.
-- **Wobble.** Voltage-derived levels bounce by a point. A reading above the anchor moves the
-  anchor up and restarts its use time; a reading between anchor − 4 and the anchor changes nothing.
+  time is recorded as one sample, scaled to hours per 5 points when the drop was larger, and the
+  anchor moves to the current reading. A drop with no counted use time (the first reading after
+  a long gap is already 5 lower) records nothing and only moves the anchor.
+- **Wobble.** Voltage-derived levels bounce by a point or two. A reading 2 or more above the
+  anchor moves the anchor up and restarts its use time; anything between anchor − 4 and anchor + 1
+  changes nothing. (Restarting on a 1-point rise started drops at the top of a wobble and measured
+  3–4 real points as 5, reading 20–40% low.)
 - **Charging.** A charging or full reading ends the current anchor without recording a sample
   (the partial drop is discarded); saved samples are kept. A new anchor starts at the next
   discharging reading.
@@ -46,13 +50,15 @@ unplugs, not hours later.
   (`<1 h left` under an hour). Not shown while charging, full or stale.
 - **Saved** to `%LOCALAPPDATA%\LGSTray\battery-history.json`, keyed by device identifier: the
   last 10 samples (with when each was recorded) and the current anchor, so a restart mid-drop
-  continues it (the downtime is a long gap and doesn't count). Written when a sample is recorded
-  or the anchor changes. A missing or unreadable file means no history, never a crash.
+  continues it (the downtime is a long gap and doesn't count). Written whenever a reading changes
+  the history, so the use time counted so far survives too. A missing or unreadable file means no
+  history, never a crash.
 
 ## Calls made by Claude (open to correction)
 
 - Average of the last 10 samples; gap threshold equal to the stale threshold; file location;
-  tooltip wording; the wobble and charging rules above.
+  tooltip wording; the wobble and charging rules above; scaling larger drops to 5 points; not
+  recording a drop with no use time; saving on every changed reading.
 
 ## Non-goals
 
