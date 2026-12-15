@@ -5,14 +5,13 @@ namespace LGSTrayPrimitives.IPC
 {
     public static class MessagePipeHelper
     {
-        public static void AddLGSMessagePipe(this IServiceCollection services, bool hostAsServer = false)
+        public static void AddLGSMessagePipe(this IServiceCollection services, bool hostAsServer = false, string pipeName = "LGSTray")
         {
             services.AddMessagePipe(options =>
             {
                 options.EnableCaptureStackTrace = true;
-            });
-
-            services.AddMessagePipeNamedPipeInterprocess("LGSTray", config =>
+            })
+            .AddNamedPipeInterprocess(pipeName, config =>
             {
                 config.HostAsServer = hostAsServer;
             });

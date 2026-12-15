@@ -3,6 +3,7 @@ namespace LGSTrayHID
     /// <summary>Doubling delay from <c>initial</c>, capped at <c>max</c>.</summary>
     public sealed class Backoff(TimeSpan initial, TimeSpan max)
     {
+        private readonly TimeSpan _initial = initial;
         private TimeSpan _next = initial;
 
         public TimeSpan Next()
@@ -13,6 +14,6 @@ namespace LGSTrayHID
             return current > max ? max : current;
         }
 
-        public void Reset() => _next = initial;
+        public void Reset() => _next = _initial;
     }
 }

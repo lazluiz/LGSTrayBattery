@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Diagnostics;
 using Winmdroot = Windows.Win32;
 
 namespace LGSTrayUI;
@@ -10,7 +9,7 @@ public static class AppExtensions
     {
         if (OperatingSystem.IsWindowsVersionAtLeast(8))
         {
-            var handle = Process.GetCurrentProcess().SafeHandle;
+            var handle = Winmdroot.PInvoke.GetCurrentProcess();
             Winmdroot.PInvoke.SetPriorityClass(handle, Winmdroot.System.Threading.PROCESS_CREATION_FLAGS.IDLE_PRIORITY_CLASS);
 
             Winmdroot.System.Threading.PROCESS_POWER_THROTTLING_STATE state = new()
