@@ -74,6 +74,8 @@ namespace LGSTrayUI
             _ => Resources.Indicator_100
         };
 
+        private const float StaleAlpha = 0.4f;
+
         public static void DrawUnknown(TaskbarIcon taskbarIcon)
         {
             DrawIcon(taskbarIcon, new()
@@ -95,6 +97,11 @@ namespace LGSTrayUI
 
             using var wrapMode = new ImageAttributes();
             wrapMode.SetWrapMode(WrapMode.TileFlipXY);
+            if (device.IsStale)
+            {
+                // Same shape, dimmed: the reading isn't current.
+                wrapMode.SetColorMatrix(new ColorMatrix { Matrix33 = StaleAlpha });
+            }
 
             Bitmap[] layers = [
                 GetBatteryValue(device),
@@ -122,11 +129,24 @@ namespace LGSTrayUI
             using Bitmap b = new(ImageSize, ImageSize);
             using Graphics g = Graphics.FromImage(b);
 
-            string displayString = (device.BatteryPercentage < 0) ? "?" : $"{device.BatteryPercentage:f0}";
+            string displayString = device switch
+            {
+                // While charging the reading isn't a real level (see DeviceDisplay), so no number.
+                { PowerSupplyStatus: PowerSupplyStatus.POWER_SUPPLY_STATUS_CHARGING } => "⚡",
+                { BatteryPercentage: < 0 } => "?",
+                _ => $"{device.BatteryPercentage:f0}",
+            };
+            Color color = GetDeviceColor(device);
+            if (device.IsStale)
+            {
+                color = Color.FromArgb((int)(255 * StaleAlpha), color);
+            }
+            using var font = new Font("Segoe UI", (int)(0.8 * ImageSize), GraphicsUnit.Pixel);
+            using var brush = new SolidBrush(color);
             g.DrawString(
                 displayString,
-                new Font("Segoe UI", (int)(0.8 * ImageSize), GraphicsUnit.Pixel),
-                new SolidBrush(GetDeviceColor(device)),
+                font,
+                brush,
                 ImageSize / 2, ImageSize / 2,
                 new(StringFormatFlags.FitBlackBox, 0)
                 {

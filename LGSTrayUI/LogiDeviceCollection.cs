@@ -1,12 +1,15 @@
 ﻿using LGSTrayCore;
+using LGSTrayPrimitives;
 using LGSTrayPrimitives.MessageStructs;
 using MessagePipe;
+using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace LGSTrayUI
 {
@@ -15,6 +18,8 @@ namespace LGSTrayUI
         private readonly UserSettingsWrapper _userSettings;
         private readonly LogiDeviceViewModelFactory _logiDeviceViewModelFactory;
         private readonly ISubscriber<IPCMessage> _subscriber;
+        private readonly NativeDeviceManagerSettings _nativeSettings;
+        private readonly DispatcherTimer _staleTimer;
 
         public ObservableCollection<LogiDeviceViewModel> Devices { get; } = [];
         public IEnumerable<LogiDevice> GetDevices() => Devices;
@@ -22,12 +27,18 @@ namespace LGSTrayUI
         public LogiDeviceCollection(
             UserSettingsWrapper userSettings,
             LogiDeviceViewModelFactory logiDeviceViewModelFactory,
-            ISubscriber<IPCMessage> subscriber
+            ISubscriber<IPCMessage> subscriber,
+            IOptions<AppSettings> appSettings
         )
         {
             _userSettings = userSettings;
             _logiDeviceViewModelFactory = logiDeviceViewModelFactory;
             _subscriber = subscriber;
+            _nativeSettings = appSettings.Value.Native ?? new NativeDeviceManagerSettings();
+
+            // Readings age even when nothing arrives; re-check them every 30 s.
+            _staleTimer = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => RefreshStale(), Application.Current.Dispatcher);
+            _staleTimer.Start();
 
             _subscriber.Subscribe(x =>
             {
@@ -101,6 +112,7 @@ namespace LGSTrayUI
                 foreach (var device in targets.ToList())
                 {
                     device.SourceLost(message);
+                    RefreshStale(device);
                 }
             });
         }
@@ -113,7 +125,21 @@ namespace LGSTrayUI
                 if (device == null) { return; }
 
                 device.UpdateState(updateMessage);
+                RefreshStale(device);
             });
+        }
+
+        private void RefreshStale()
+        {
+            foreach (var device in Devices)
+            {
+                RefreshStale(device);
+            }
+        }
+
+        private void RefreshStale(LogiDeviceViewModel device)
+        {
+            device.RefreshStale(DateTimeOffset.Now, _nativeSettings.PollPeriod, _nativeSettings.RetryTime);
         }
     }
 }

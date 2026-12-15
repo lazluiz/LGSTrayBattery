@@ -65,6 +65,7 @@ namespace LGSTrayUI
 
         public void UpdateState(UpdateMessage updateMessage)
         {
+            PluggedInPercentage = DeviceDisplay.NextPluggedIn(PowerSupplyStatus, BatteryPercentage, PluggedInPercentage, updateMessage.powerSupplyStatus);
             BatteryPercentage = updateMessage.batteryPercentage;
             PowerSupplyStatus = updateMessage.powerSupplyStatus;
             BatteryVoltage = updateMessage.batteryMVolt / 1000.0;

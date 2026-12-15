@@ -34,7 +34,18 @@ namespace LGSTrayCore
 
 
         [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ToolTipString))]
         private PowerSupplyStatus _powerSupplyStatus;
+
+        /// <summary>The level when charging started, while charging or full; null otherwise.</summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ToolTipString))]
+        private double? _pluggedInPercentage;
+
+        /// <summary>The reading can't be trusted as current: shown dimmed, with "last seen".</summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ToolTipString))]
+        private bool _isStale;
 
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(ToolTipString))]
@@ -44,11 +55,11 @@ namespace LGSTrayCore
         {
             get
             {
+                string text = DeviceDisplay.ToolTip(DeviceName, BatteryPercentage, PowerSupplyStatus, (int)(BatteryVoltage * 1000), PluggedInPercentage, IsStale, LastUpdate, DateTimeOffset.Now);
 #if DEBUG
-                return $"{DeviceName}, {BatteryPercentage:f2}% - {LastUpdate}";
-#else
-                return $"{DeviceName}, {BatteryPercentage:f2}%";
+                text += $" - {LastUpdate}";
 #endif
+                return text;
             }
         }
 
@@ -59,6 +70,13 @@ namespace LGSTrayCore
         public DeviceSources Sources { get; } = new();
 
         public Func<Task>? UpdateBatteryFunc;
+
+        /// <summary>Re-evaluates <see cref="IsStale"/>; also refreshes the "last seen" wording.</summary>
+        public void RefreshStale(DateTimeOffset now, int pollPeriod, int retryTime)
+        {
+            IsStale = DeviceDisplay.IsStale(IsNative, Sources.AllLost, LastUpdate, now, pollPeriod, retryTime);
+            OnPropertyChanged(nameof(ToolTipString));
+        }
         public async Task UpdateBatteryAsync()
         {
             if (UpdateBatteryFunc != null)
