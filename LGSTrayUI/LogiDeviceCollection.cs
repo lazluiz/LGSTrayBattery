@@ -81,24 +81,20 @@ namespace LGSTrayUI
 
         public bool TryGetDevice(string deviceId, [NotNullWhen(true)] out LogiDevice? device)
         {
-            device = Devices.SingleOrDefault(x => x.DeviceId == deviceId);
+            device = Devices.FirstOrDefault(x => x.DeviceId == deviceId);
 
             return device != null;
         }
 
         public void OnInitMessage(InitMessage initMessage)
         {
-            LogiDeviceViewModel? dev = Devices.SingleOrDefault(x => x.DeviceId == initMessage.deviceId);
-            if (dev != null)
-            {
-                Application.Current.Dispatcher.BeginInvoke(() => dev.UpdateState(initMessage));
-
-                return;
-            }
-
-            dev = _logiDeviceViewModelFactory.CreateViewModel((x) => x.UpdateState(initMessage));
-
-            Application.Current.Dispatcher.BeginInvoke(() => Devices.Add(dev));
+            // Look up and add on the UI thread in one step: the cable and receiver sessions can
+            // announce the same device moments apart, and two lookups off-thread both missed.
+            Application.Current.Dispatcher.BeginInvoke(() => DeviceList.Upsert(
+                Devices,
+                x => x.DeviceId == initMessage.deviceId,
+                () => _logiDeviceViewModelFactory.CreateViewModel(),
+                x => x.UpdateState(initMessage)));
         }
 
         public void OnSourceLostMessage(SourceLostMessage message)
