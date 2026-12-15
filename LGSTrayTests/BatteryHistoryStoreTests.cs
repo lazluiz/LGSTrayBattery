@@ -30,6 +30,19 @@ public sealed class BatteryHistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void NullEntries_AreTreatedAsEmpty()
+    {
+        File.WriteAllText(FilePath, """{"a":null,"b":{"Samples":null,"AnchorLevel":50}}""");
+        var store = new BatteryHistoryStore(FilePath);
+
+        Assert.Empty(store.Get("a").Samples);
+        var b = store.Get("b");
+        Assert.Empty(b.Samples);
+        Assert.Equal(50, b.AnchorLevel);
+        Assert.Null(DrainEstimator.TimeLeft(b, 50));
+    }
+
+    [Fact]
     public void SaveThenLoad_RoundTrips()
     {
         var store = new BatteryHistoryStore(FilePath);

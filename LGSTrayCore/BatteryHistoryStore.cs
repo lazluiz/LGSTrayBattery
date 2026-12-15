@@ -46,7 +46,14 @@ namespace LGSTrayCore
             {
                 if (File.Exists(path))
                 {
-                    return JsonSerializer.Deserialize<Dictionary<string, DeviceDrainHistory>>(File.ReadAllText(path)) ?? [];
+                    var loaded = JsonSerializer.Deserialize<Dictionary<string, DeviceDrainHistory?>>(File.ReadAllText(path)) ?? [];
+                    // Valid JSON can still hold null entries or lists; read those as empty.
+                    return loaded.ToDictionary(e => e.Key, e =>
+                    {
+                        var history = e.Value ?? new DeviceDrainHistory();
+                        history.Samples ??= [];
+                        return history;
+                    });
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
