@@ -1,4 +1,4 @@
-﻿namespace LGSTrayHID
+namespace LGSTrayHID
 {
     /// <summary>Doubling delay from <c>initial</c>, capped at <c>max</c>.</summary>
     public sealed class Backoff(TimeSpan initial, TimeSpan max)

@@ -1,4 +1,4 @@
-﻿using LGSTrayPrimitives;
+using LGSTrayPrimitives;
 using LGSTrayPrimitives.MessageStructs;
 using MessagePack;
 

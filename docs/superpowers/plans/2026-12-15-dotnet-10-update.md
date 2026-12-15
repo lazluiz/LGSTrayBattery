@@ -19,7 +19,7 @@
 
 ## Review Focus
 
-- **Helper and tray IPC after MessagePack 4:** both processes must still exchange INIT, UPDATE and SOURCE_LOST. Round-trip tests in Task 2.
+- **Helper and tray IPC after the MessagePack upgrade:** both processes must still exchange INIT, UPDATE and SOURCE_LOST. Round-trip tests in Task 2.
 - **Tray icon library 2.0:** icon shows, tooltip (rich and plain) shows, context menu works. Manual check in Task 6.
 - **Publish:** the standalone single-file publish still produces `LGSTray.exe` and `LGSTrayHID.exe` with `hidapi.dll` and `appsettings.toml` beside them. Task 6.
 - **CsWin32 stable:** the helper's power-throttling call still compiles and runs. Build in Task 4; runs in Task 6.
@@ -35,12 +35,12 @@
 - [ ] **Step 3:** Build and test. Expected: 0 errors; all tests pass, reported as `net10.0`.
 - [ ] **Step 4:** Commit.
 
-### Task 2: MessagePack 4 and MessagePipe 1.8
+### Task 2: MessagePack 3 and MessagePipe 1.8
 
 **Files:** the projects referencing MessagePack/MessagePipe; `LGSTrayTests/MessageStructsTests.cs`.
 
 - [ ] **Step 1:** Add round-trip tests `Init_RoundTripsThroughMessagePack` and `Update_RoundTripsAllFields` (deviceId, name, hasBattery, deviceType; percentage, status, mV, time, mileage, sourceKey). Run on the current versions: expected PASS (they guard the upgrade).
-- [ ] **Step 2:** MessagePack → 4.1.1, MessagePipe.* → 1.8.2. Fix what the compiler or MessagePack's analyzers require.
+- [ ] **Step 2:** MessagePack → 3.1.12 (the latest MessagePipe 1.8.2 runs on: it is compiled against v3-only types), MessagePipe.* → 1.8.2. Fix what the compiler or MessagePack's analyzers require.
 - [ ] **Step 3:** Build and test. Expected: every message test passes.
 - [ ] **Step 4:** Commit.
 

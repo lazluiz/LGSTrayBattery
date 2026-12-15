@@ -26,7 +26,9 @@ The app targets .NET 8, out of support since November 2026, with packages from 2
 
 1. All projects `net8.0`/`net8.0-windows` → `net10.0`/`net10.0-windows`; publish profiles; the
    nightly workflow's `dotnet-version`. Microsoft.Extensions.* and System.* packages to latest.
-2. MessagePack 2.5 → 4.1.1 with MessagePipe 1.8.2 (which requires MessagePack ≥ 3.1.4).
+2. MessagePack 2.5 → 3.1.12 with MessagePipe 1.8.2. MessagePipe 1.8.2, its latest, requires
+   MessagePack ≥ 3.1.4 and is compiled against v3 types that 4.x removed, so 3.1.12 (the newest
+   v3, still receiving security fixes) is the latest it can run on.
 3. Hardcodet.NotifyIcon.Wpf 1.1 → 2.0.1.
 4. Microsoft.Windows.CsWin32 0.3.49-beta → 0.3.371.
 5. CommunityToolkit.Mvvm, Websocket.Client, Newtonsoft.Json, the test packages to latest.
