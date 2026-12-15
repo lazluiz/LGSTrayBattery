@@ -137,26 +137,47 @@ namespace LGSTrayHID
             }
         }
 
+        /// <summary>Raised when the receiver reports a device's link going up or down.</summary>
+        public event Action<DeviceConnection>? ConnectionChanged;
+
+        /// <summary>Raised for an unsolicited device event: (device index, feature index).</summary>
+        public event Action<byte, byte>? DeviceEventReceived;
+
         private async Task ProcessMessgage(byte[] buffer)
         {
-            if ((buffer[2] == 0x41) && ((buffer[4] & 0x40) == 0))
+            // The read loop reuses its buffer; anything kept past this call needs its own copy.
+            byte[] report = (byte[])buffer.Clone();
+
+            switch (HidppReportRouter.Classify(report))
             {
-                byte deviceIdx = buffer[1];
-                if (true || !_deviceCollection.ContainsKey(deviceIdx))
-                {
-                    var device = new HidppDevice(this, deviceIdx);
-                    _deviceCollection[deviceIdx] = device;
-                    _ = SafeTask.Run(async () =>
+                case ReportKind.Reply:
+                    await _channel.Writer.WriteAsync(report);
+                    break;
+                case ReportKind.DeviceConnection:
+                    if (HidppReportRouter.ParseConnection(report) is { } connection)
                     {
-                        await Task.Delay(1000);
-                        await device.InitAsync();
-                    }, $"init device {deviceIdx}");
-                }
+                        OnConnection(connection);
+                        ConnectionChanged?.Invoke(connection);
+                    }
+                    break;
+                case ReportKind.DeviceEvent:
+                    DeviceEventReceived?.Invoke(report[1], report[2]);
+                    break;
             }
-            else
+        }
+
+        private void OnConnection(DeviceConnection connection)
+        {
+            if (!connection.LinkUp) { return; }
+
+            byte deviceIdx = connection.DeviceIdx;
+            var device = new HidppDevice(this, deviceIdx);
+            _deviceCollection[deviceIdx] = device;
+            _ = SafeTask.Run(async () =>
             {
-                await _channel.Writer.WriteAsync(buffer);
-            }
+                await Task.Delay(1000);
+                await device.InitAsync();
+            }, $"init device {deviceIdx}");
         }
 
         public async Task<byte[]> WriteRead10(HidDevicePtr hidDevicePtr, byte[] buffer, int timeout = 100)
