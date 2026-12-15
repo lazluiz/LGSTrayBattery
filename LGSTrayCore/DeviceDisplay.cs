@@ -43,9 +43,10 @@ namespace LGSTrayCore
 
         /// <summary>
         /// While charging, a voltage-derived reading (<paramref name="batteryMVolt"/> &gt; 0) is
-        /// inflated by the charging current, so it is marked as an estimate.
+        /// inflated by the charging current, so it is marked as an estimate. On battery, a fresh
+        /// reading with a known <paramref name="timeLeft"/> adds the hours of use left.
         /// </summary>
-        public static string ToolTip(string name, double percentage, PowerSupplyStatus status, int batteryMVolt, double? pluggedIn, bool stale, DateTimeOffset lastUpdate, DateTimeOffset now)
+        public static string ToolTip(string name, double percentage, PowerSupplyStatus status, int batteryMVolt, double? pluggedIn, bool stale, DateTimeOffset lastUpdate, DateTimeOffset now, TimeSpan? timeLeft = null)
         {
             string text = status switch
             {
@@ -54,6 +55,11 @@ namespace LGSTrayCore
                 _ when percentage < 0 => $"{name}, ?",
                 _ => $"{name}, {percentage:f0}%",
             };
+
+            if (status == PowerSupplyStatus.POWER_SUPPLY_STATUS_DISCHARGING && percentage >= 0 && !stale && timeLeft is TimeSpan left)
+            {
+                text += left < TimeSpan.FromHours(1) ? " · <1 h left" : $" · ~{left.TotalHours:f0} h left";
+            }
 
             if (stale && lastUpdate != DateTimeOffset.MinValue)
             {

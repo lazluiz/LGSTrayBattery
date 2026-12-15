@@ -22,6 +22,11 @@ public class DeviceDisplayTests
     [Fact] public void Tip_Full() => Assert.Equal("G703 LIGHTSPEED · Full", DeviceDisplay.ToolTip("G703 LIGHTSPEED", 100, FULL, 4180, 13, false, T0, T0));
     [Fact] public void Tip_Discharging() => Assert.Equal("G703 LIGHTSPEED, 54%", DeviceDisplay.ToolTip("G703 LIGHTSPEED", 54, DISCHARGING, 3900, null, false, T0, T0));
     [Fact] public void Tip_StaleDischarging() => Assert.Equal("G703 LIGHTSPEED, 54% · last seen 3 h ago", DeviceDisplay.ToolTip("G703 LIGHTSPEED", 54, DISCHARGING, 3900, null, true, T0, T0.AddHours(3)));
+    [Fact] public void Tip_OnBattery_WithTimeLeft() => Assert.Equal("G703 LIGHTSPEED, 60% · ~36 h left", DeviceDisplay.ToolTip("G703 LIGHTSPEED", 60, DISCHARGING, 3900, null, false, T0, T0, TimeSpan.FromHours(36)));
+    [Fact] public void Tip_UnderAnHour() => Assert.Equal("G703 LIGHTSPEED, 4% · <1 h left", DeviceDisplay.ToolTip("G703 LIGHTSPEED", 4, DISCHARGING, 3500, null, false, T0, T0, TimeSpan.FromMinutes(40)));
+    [Fact] public void Tip_Charging_IgnoresTimeLeft() => Assert.Equal("MX Keys · Charging · 62% now", DeviceDisplay.ToolTip("MX Keys", 62, CHARGING, -1, null, false, T0, T0, TimeSpan.FromHours(36)));
+    [Fact] public void Tip_Stale_IgnoresTimeLeft() => Assert.Equal("G703 LIGHTSPEED, 60% · last seen 2 h ago", DeviceDisplay.ToolTip("G703 LIGHTSPEED", 60, DISCHARGING, 3900, null, true, T0, T0.AddHours(2), TimeSpan.FromHours(36)));
+    [Fact] public void Tip_NoReading_IgnoresTimeLeft() => Assert.Equal("G703 LIGHTSPEED, ?", DeviceDisplay.ToolTip("G703 LIGHTSPEED", -1, DISCHARGING, -1, null, false, T0, T0, TimeSpan.FromHours(36)));
     [Fact] public void Tip_NoReading() => Assert.Equal("G703 LIGHTSPEED, ?", DeviceDisplay.ToolTip("G703 LIGHTSPEED", -1, DISCHARGING, -1, null, false, DateTimeOffset.MinValue, T0));
 
     [Fact] public void Relative_JustNow() => Assert.Equal("just now", DeviceDisplay.Relative(TimeSpan.FromSeconds(59)));

@@ -19,6 +19,7 @@ namespace LGSTrayUI
         private readonly LogiDeviceViewModelFactory _logiDeviceViewModelFactory;
         private readonly ISubscriber<IPCMessage> _subscriber;
         private readonly NativeDeviceManagerSettings _nativeSettings;
+        private readonly BatteryHistoryStore _historyStore;
         private readonly DispatcherTimer _staleTimer;
 
         public ObservableCollection<LogiDeviceViewModel> Devices { get; } = [];
@@ -28,13 +29,15 @@ namespace LGSTrayUI
             UserSettingsWrapper userSettings,
             LogiDeviceViewModelFactory logiDeviceViewModelFactory,
             ISubscriber<IPCMessage> subscriber,
-            IOptions<AppSettings> appSettings
+            IOptions<AppSettings> appSettings,
+            BatteryHistoryStore historyStore
         )
         {
             _userSettings = userSettings;
             _logiDeviceViewModelFactory = logiDeviceViewModelFactory;
             _subscriber = subscriber;
             _nativeSettings = appSettings.Value.Native ?? new NativeDeviceManagerSettings();
+            _historyStore = historyStore;
 
             // Readings age even when nothing arrives; re-check them every 30 s.
             _staleTimer = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => RefreshStale(), Application.Current.Dispatcher);
@@ -121,8 +124,22 @@ namespace LGSTrayUI
                 if (device == null) { return; }
 
                 device.UpdateState(updateMessage);
+                UpdateTimeLeft(device, updateMessage);
                 RefreshStale(device);
             });
+        }
+
+        private void UpdateTimeLeft(LogiDevice device, UpdateMessage message)
+        {
+            if (!device.IsNative) { return; }
+
+            var history = _historyStore.Get(device.DeviceId);
+            var maxGap = TimeSpan.FromSeconds(_nativeSettings.PollPeriod + _nativeSettings.RetryTime * 3);
+            if (DrainEstimator.Observe(history, message.batteryPercentage, message.powerSupplyStatus, message.updateTime, maxGap))
+            {
+                _historyStore.Save();
+            }
+            device.TimeLeft = DrainEstimator.TimeLeft(history, message.batteryPercentage);
         }
 
         private void RefreshStale()
