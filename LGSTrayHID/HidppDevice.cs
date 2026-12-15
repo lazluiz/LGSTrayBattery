@@ -88,11 +88,11 @@ namespace LGSTrayHID
                 if (successCount < successThresh) { return false; }
 
                 // Find 0x0001 IFeatureSet
-                ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, 0x00, 0x00 | SW_ID, 0x00, 0x01, 0x00 });
+                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, 0x00, 0x00 | SW_ID, 0x00, 0x01, 0x00 });
                 if (!HidppReplies.TryParseFeatureIndex(ret, out byte featureSetIdx)) { return false; }
 
                 // Get Feature Count
-                ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
                 if (!ret.HasParams(1)) { return false; }
                 int featureCount = ret.GetParam(0);
 
@@ -100,7 +100,7 @@ namespace LGSTrayHID
                 List<Hidpp20> replies = [];
                 for (byte i = 0; i <= featureCount; i++)
                 {
-                    replies.Add(await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x10 | SW_ID, i, 0x00, 0x00 }));
+                    replies.Add(await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x10 | SW_ID, i, 0x00, 0x00 }));
                 }
 
                 var map = BuildFeatureMap(replies);
@@ -127,7 +127,7 @@ namespace LGSTrayHID
             // Device name
             if (_featureMap.TryGetValue(0x0005, out featureId))
             {
-                ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
                 if (!ret.HasParams(1)) { return false; }
                 int nameLength = ret.GetParam(0);
 
@@ -135,7 +135,7 @@ namespace LGSTrayHID
 
                 while (name.Length < nameLength)
                 {
-                    ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x10 | SW_ID, (byte)name.Length, 0x00, 0x00 });
+                    ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x10 | SW_ID, (byte)name.Length, 0x00, 0x00 });
                     if (!ret.HasParams(1)) { return false; }
                     name += Encoding.UTF8.GetString(ret.GetParams());
                 }
@@ -151,7 +151,7 @@ namespace LGSTrayHID
                     }
                 };
 
-                ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 });
                 if (!ret.HasParams(1)) { return false; }
                 DeviceType = ret.GetParam(0);
             }
@@ -163,7 +163,7 @@ namespace LGSTrayHID
 
             if (_featureMap.TryGetValue(0x0003, out featureId))
             {
-                ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
                 if (!ret.HasParams(15)) { return false; }
 
                 string unitId = BitConverter.ToString(ret.GetParams().ToArray(), 1, 4).Replace("-", string.Empty);
@@ -173,7 +173,7 @@ namespace LGSTrayHID
                 string? serialNumber = null;
                 if (serialNumberSupported)
                 {
-                    ret = await _parent.WriteRead20(_parent.DevShort, new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 });
+                    ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 });
                     if (!ret.HasParams(11)) { return false; }
                     serialNumber = BitConverter.ToString(ret.GetParams().ToArray(), 0, 11).Replace("-", string.Empty);
                 }

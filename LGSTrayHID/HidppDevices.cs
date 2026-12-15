@@ -29,7 +29,7 @@ namespace LGSTrayHID
         public event Action<string, string>? SourceLost;
 
         /// <summary>Names this connection as a source of readings, for the tray to track.</summary>
-        public string SourceKey => $"recv:{ContainerId}";
+        public string SourceKey => (Kind == ConnectionKind.Direct ? "wired:" : "recv:") + ContainerId;
 
         private readonly SemaphoreSlim _semaphore = new(1, 1);
         private readonly Channel<byte[]> _channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(5)
@@ -44,6 +44,21 @@ namespace LGSTrayHID
         {
             get => _devShort;
         }
+
+        /// <summary>
+        /// Where requests go: the short collection when there is one, else the long one (requests
+        /// are then re-framed as long reports).
+        /// </summary>
+        public HidDevicePtr RequestHandle => (_devShort != IntPtr.Zero) ? _devShort : _devLong;
+
+        /// <summary>What this connection turned out to be; Unknown until classified.</summary>
+        public ConnectionKind Kind { get; private set; } = ConnectionKind.Unknown;
+
+        private int _setUpStarted = 0;
+
+        // How long to wait for a short collection after the long one appears, before treating
+        // the connection as long-only.
+        private static readonly TimeSpan LongOnlyGrace = TimeSpan.FromSeconds(2);
 
         private HidDevicePtr _devLong = IntPtr.Zero;
         public HidDevicePtr DevLong
@@ -98,6 +113,14 @@ namespace LGSTrayHID
 
         public async Task SetDevShort(nint devShort)
         {
+            if (Volatile.Read(ref _setUpStarted) == 1)
+            {
+                // Set up already started on the long collection alone; requests and reads are
+                // bound to it, so a late short collection is not used.
+                HelperLog.Write($"Container {ContainerId}: short interface arrived after long-only setup, closing it");
+                HidClose(devShort);
+                return;
+            }
             if (_devShort != IntPtr.Zero)
             {
                 // The same interface reported twice: keep the handle in use.
@@ -118,6 +141,21 @@ namespace LGSTrayHID
                 return;
             }
             _devLong = devLong;
+            if (_devShort == IntPtr.Zero)
+            {
+                // Some cabled devices expose only the long collection. Give the short one a moment
+                // to show up, then set up on the long one alone.
+                _ = SafeTask.Run(async () =>
+                {
+                    await Task.Delay(LongOnlyGrace);
+                    if (!Disposed && _devShort == IntPtr.Zero)
+                    {
+                        HelperLog.Write($"Container {ContainerId}: long collection only");
+                        await SetUp();
+                    }
+                }, $"long-only setup {ContainerId}");
+                return;
+            }
             await SetUp();
         }
 
@@ -254,9 +292,9 @@ namespace LGSTrayHID
 
             try
             {
-                await hidDevicePtr.WriteAsync((byte[])buffer);
+                await hidDevicePtr.WriteAsync(Frame(hidDevicePtr, buffer));
 
-                CancellationTokenSource cts = new();
+                using CancellationTokenSource cts = new();
                 cts.CancelAfter(timeout);
 
                 byte[] ret;
@@ -294,9 +332,9 @@ namespace LGSTrayHID
 
             try
             {
-                await hidDevicePtr.WriteAsync((byte[]) buffer);
+                await hidDevicePtr.WriteAsync(Frame(hidDevicePtr, (byte[])buffer));
 
-                CancellationTokenSource cts = new();
+                using CancellationTokenSource cts = new();
                 cts.CancelAfter(timeout);
 
                 Hidpp20 ret;
@@ -334,7 +372,7 @@ namespace LGSTrayHID
 
             byte pingPayload = ++PING_PAYLOAD;
             Hidpp20 buffer = new byte[7] { 0x10, deviceId, 0x00, 0x10 | SW_ID, 0x00, 0x00, pingPayload };
-            Hidpp20 ret = await WriteRead20(_devShort, buffer, timeout, ignoreHIDPP10);
+            Hidpp20 ret = await WriteRead20(RequestHandle, buffer, timeout, ignoreHIDPP10);
             if (ret.Length == 0)
             {
                 return false;
@@ -343,52 +381,67 @@ namespace LGSTrayHID
             return (ret.GetFeatureIndex() == 0x00) && (ret.GetSoftwareId() == SW_ID) && (ret.GetParam(2) == pingPayload);
         }
 
+        private byte[] Frame(HidDevicePtr target, byte[] request) =>
+            (target == _devLong) ? HidppReports.ToLongReport(request) : request;
+
         private async Task SetUp()
         {
-            if ((_devShort == IntPtr.Zero) || (_devLong == IntPtr.Zero))
-            {
-                return;
-            }
-            
-#if DEBUG
-            Console.WriteLine("Device ready");
-#endif
+            bool shortAndLong = (_devShort != IntPtr.Zero) && (_devLong != IntPtr.Zero);
+            bool longOnly = (_devShort == IntPtr.Zero) && (_devLong != IntPtr.Zero);
+            if (!shortAndLong && !longOnly) { return; }
+            if (Interlocked.Exchange(ref _setUpStarted, 1) == 1) { return; }
 
             ConnectionChanged += OnConnection;
             DeviceEventReceived += OnDeviceEvent;
 
-            HidDevicePtr devShort = _devShort;
-            HidDevicePtr devLong = _devLong;
-            Thread t1 = new(() => ReadThread(devShort, 7).GetAwaiter().GetResult())
-            {
-                Priority = ThreadPriority.BelowNormal,
-                IsBackground = true,
-            };
-            t1.Start();
+            if (_devShort != IntPtr.Zero) { StartReadThread(_devShort, 7); }
+            StartReadThread(_devLong, 20);
 
-            Thread t2 = new(() => ReadThread(devLong, 20).GetAwaiter().GetResult())
+            var backoff = new Backoff(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(60));
+            const int maxAttempts = 5;
+            for (int attempt = 1; attempt <= maxAttempts && !Disposed; attempt++)
             {
-                Priority = ThreadPriority.BelowNormal,
-                IsBackground = true,
-            };
-            t2.Start();
+                // A receiver answers the HID++ 1.0 "paired devices" register; a device on a cable
+                // doesn't, but answers a HID++ 2.0 ping at index 0xFF.
+                byte[] ret = await WriteRead10(RequestHandle, [0x10, 0xFF, 0x81, 0x02, 0x00, 0x00, 0x00], 1000);
+                int? deviceCount = HidppReplies.ParseReceiverDeviceCount(ret);
+                bool directPing = deviceCount == null && await Ping20(0xFF, 300, false);
 
-            byte[] ret;
+                Kind = ConnectionKindRules.Classify(deviceCount, directPing);
+                HelperLog.Write($"Container {ContainerId}: {Kind} (attempt {attempt})");
 
-            // Read number of devices on reciever
-            ret = await WriteRead10(_devShort, [0x10, 0xFF, 0x81, 0x02, 0x00, 0x00, 0x00], 1000);
-            int? deviceCount = HidppReplies.ParseReceiverDeviceCount(ret);
-            if (deviceCount == null)
-            {
-                // Not a receiver that answered (e.g. a device connected by cable)
-                return;
+                switch (Kind)
+                {
+                    case ConnectionKind.Receiver:
+                        await StartReceiverAsync(deviceCount!.Value);
+                        return;
+                    case ConnectionKind.Direct:
+                        _sessions.LinkUp(0xFF);
+                        return;
+                }
+
+                await Task.Delay(backoff.Next());
             }
-            int numDeviceFound = deviceCount.Value;
 
+            HelperLog.Write($"Container {ContainerId}: not a HID++ receiver or device; leaving it idle");
+        }
+
+        private void StartReadThread(HidDevicePtr dev, int bufferSize)
+        {
+            Thread thread = new(() => ReadThread(dev, bufferSize).GetAwaiter().GetResult())
+            {
+                Priority = ThreadPriority.BelowNormal,
+                IsBackground = true,
+            };
+            thread.Start();
+        }
+
+        private async Task StartReceiverAsync(int numDeviceFound)
+        {
             if (numDeviceFound > 0)
             {
                 // Force arrival announce
-                ret = await WriteRead10(_devShort, [0x10, 0xFF, 0x80, 0x02, 0x02, 0x00, 0x00], 1000);
+                _ = await WriteRead10(RequestHandle, [0x10, 0xFF, 0x80, 0x02, 0x02, 0x00, 0x00], 1000);
             }
 
             await Task.Delay(500);
