@@ -9,7 +9,6 @@ namespace LGSTrayHID
     public class HidppDevices : IDisposable
     {
         public const byte SW_ID = 0x0A;
-        private byte PING_PAYLOAD = 0x55;
 
         private bool _isReading = true;
         private const int READ_TIMEOUT = 100;
@@ -280,9 +279,20 @@ namespace LGSTrayHID
             }
         }
 
-        public async Task<byte[]> WriteRead10(HidDevicePtr hidDevicePtr, byte[] buffer, int timeout = 100)
+        public Task<byte[]> WriteRead10(HidDevicePtr hidDevicePtr, byte[] buffer, int timeout = 100) =>
+            WriteReadAsync(hidDevicePtr, buffer, timeout, HidppReplies.Match10);
+
+        public virtual async Task<Hidpp20> WriteRead20(HidDevicePtr hidDevicePtr, Hidpp20 buffer, int timeout = 100) =>
+            await WriteReadAsync(hidDevicePtr, (byte[])buffer, timeout, HidppReplies.Match20);
+
+        /// <summary>
+        /// Sends one request and waits for its answer. Requests are serialized; replies left over
+        /// from earlier, timed-out requests are discarded before writing, and only a reply that
+        /// matches this request is returned. An error answer or a timeout returns an empty reply.
+        /// </summary>
+        private async Task<byte[]> WriteReadAsync(HidDevicePtr hidDevicePtr, byte[] request, int timeout, Func<byte[], byte[], ReplyMatch> match)
         {
-            ObjectDisposedException.ThrowIf(_disposeCount > 0, this);
+            ObjectDisposedException.ThrowIf(Disposed, this);
 
             bool locked = await _semaphore.WaitAsync(LOCK_TIMEOUT);
             if (!locked)
@@ -292,21 +302,25 @@ namespace LGSTrayHID
 
             try
             {
-                await hidDevicePtr.WriteAsync(Frame(hidDevicePtr, buffer));
+                // The handle may have been closed while we waited for our turn.
+                ObjectDisposedException.ThrowIf(Disposed, this);
+
+                while (_channel.Reader.TryRead(out _)) { }
+
+                await hidDevicePtr.WriteAsync(Frame(hidDevicePtr, request));
 
                 using CancellationTokenSource cts = new();
                 cts.CancelAfter(timeout);
 
-                byte[] ret;
                 while (!cts.IsCancellationRequested)
                 {
                     try
                     {
-                        ret = await _channel.Reader.ReadAsync(cts.Token);
-
-                        if ((ret[2] == 0x8F) || (ret[2] == buffer[2]))
+                        byte[] ret = await _channel.Reader.ReadAsync(cts.Token);
+                        switch (match(request, ret))
                         {
-                            return ret;
+                            case ReplyMatch.Reply: return ret;
+                            case ReplyMatch.Error: return [];
                         }
                     }
                     catch (OperationCanceledException) { break; }
@@ -320,60 +334,14 @@ namespace LGSTrayHID
             }
         }
 
-        public async Task<Hidpp20> WriteRead20(HidDevicePtr hidDevicePtr, Hidpp20 buffer, int timeout = 100, bool ignoreHID10 = true)
+        public virtual async Task<bool> Ping20(byte deviceId, int timeout = 100)
         {
             ObjectDisposedException.ThrowIf(_disposeCount > 0, this);
 
-            bool locked = await _semaphore.WaitAsync(LOCK_TIMEOUT);
-            if (!locked)
-            {
-                return (Hidpp20)Array.Empty<byte>();
-            }
-
-            try
-            {
-                await hidDevicePtr.WriteAsync(Frame(hidDevicePtr, (byte[])buffer));
-
-                using CancellationTokenSource cts = new();
-                cts.CancelAfter(timeout);
-
-                Hidpp20 ret;
-                while (!cts.IsCancellationRequested)
-                {
-                    try
-                    {
-                        ret = await _channel.Reader.ReadAsync(cts.Token);
-
-                        if (!ignoreHID10 && (ret.GetFeatureIndex() == 0x8F))
-                        {
-                            // HID++ 1.0 response or timeout
-                            break;
-                        }
-
-                        if ((ret.GetFeatureIndex() == buffer.GetFeatureIndex()) && (ret.GetSoftwareId() == SW_ID))
-                        {
-                            return ret;
-                        }
-                    }
-                    catch (OperationCanceledException) { break; }
-                }
-
-                return (Hidpp20) Array.Empty<byte>();
-            }
-            finally
-            {
-                _semaphore.Release();
-            }
-        }
-
-        public async Task<bool> Ping20(byte deviceId, int timeout = 100, bool ignoreHIDPP10 = true)
-        {
-            ObjectDisposedException.ThrowIf(_disposeCount > 0, this);
-
-            byte pingPayload = ++PING_PAYLOAD;
+            byte pingPayload = PingPayload.Next();
             Hidpp20 buffer = new byte[7] { 0x10, deviceId, 0x00, 0x10 | SW_ID, 0x00, 0x00, pingPayload };
-            Hidpp20 ret = await WriteRead20(RequestHandle, buffer, timeout, ignoreHIDPP10);
-            if (ret.Length == 0)
+            Hidpp20 ret = await WriteRead20(RequestHandle, buffer, timeout);
+            if (!ret.HasParams(3))
             {
                 return false;
             }
@@ -405,7 +373,7 @@ namespace LGSTrayHID
                 // doesn't, but answers a HID++ 2.0 ping at index 0xFF.
                 byte[] ret = await WriteRead10(RequestHandle, [0x10, 0xFF, 0x81, 0x02, 0x00, 0x00, 0x00], 1000);
                 int? deviceCount = HidppReplies.ParseReceiverDeviceCount(ret);
-                bool directPing = deviceCount == null && await Ping20(0xFF, 300, false);
+                bool directPing = deviceCount == null && await Ping20(0xFF, 300);
 
                 Kind = ConnectionKindRules.Classify(deviceCount, directPing);
                 HelperLog.Write($"Container {ContainerId}: {Kind} (attempt {attempt})");
@@ -451,7 +419,7 @@ namespace LGSTrayHID
                 // No arrival announcements: find paired devices by pinging each slot
                 for (byte i = 1; i <= 6; i++)
                 {
-                    if (await Ping20(i, 100, false))
+                    if (await Ping20(i, 100))
                     {
                         _sessions.LinkUp(i);
                     }
