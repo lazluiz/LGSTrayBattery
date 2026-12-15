@@ -6,7 +6,8 @@ public enum IPCMessageType : byte
 {
     HEARTBEAT = 0,
     INIT,
-    UPDATE
+    UPDATE,
+    SOURCE_LOST
 }
 
 public enum IPCMessageRequestType : byte
@@ -16,6 +17,7 @@ public enum IPCMessageRequestType : byte
 
 [Union(0, typeof(InitMessage))]
 [Union(1, typeof(UpdateMessage))]
+[Union(2, typeof(SourceLostMessage))]
 public abstract class IPCMessage(string deviceId)
 {
     [Key(0)]
@@ -42,7 +44,8 @@ public class UpdateMessage(
     PowerSupplyStatus powerSupplyStatus,
     int batteryMVolt,
     DateTimeOffset updateTime,
-    double mileage = -1
+    double mileage = -1,
+    string sourceKey = ""
 ) : IPCMessage(deviceId)
 {
     [Key(1)]
@@ -59,6 +62,26 @@ public class UpdateMessage(
 
     [Key(5)]
     public double Mileage = mileage;
+
+    /// <summary>Which connection the reading came from (e.g. "recv:&lt;container&gt;"); empty for G Hub.</summary>
+    [Key(6)]
+    public string sourceKey = sourceKey;
+}
+
+/// <summary>
+/// A connection a device was read through is gone. <c>deviceId == AllDevices</c> means every
+/// device from the native helper (the helper itself stopped).
+/// </summary>
+[MessagePackObject]
+public class SourceLostMessage(string deviceId, string sourceKey, DateTimeOffset time) : IPCMessage(deviceId)
+{
+    public const string AllDevices = "*";
+
+    [Key(1)]
+    public string sourceKey = sourceKey;
+
+    [Key(2)]
+    public DateTimeOffset time = time;
 }
 
 [MessagePackObject]

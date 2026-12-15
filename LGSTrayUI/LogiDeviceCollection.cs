@@ -39,6 +39,10 @@ namespace LGSTrayUI
                 {
                     OnUpdateMessage(updateMessage);
                 }
+                else if (x is SourceLostMessage sourceLostMessage)
+                {
+                    OnSourceLostMessage(sourceLostMessage);
+                }
             });
 
             LoadPreviouslySelectedDevices();
@@ -84,6 +88,21 @@ namespace LGSTrayUI
             dev = _logiDeviceViewModelFactory.CreateViewModel((x) => x.UpdateState(initMessage));
 
             Application.Current.Dispatcher.BeginInvoke(() => Devices.Add(dev));
+        }
+
+        public void OnSourceLostMessage(SourceLostMessage message)
+        {
+            Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                var targets = (message.deviceId == SourceLostMessage.AllDevices)
+                    ? Devices.Where(dev => dev.IsNative)
+                    : Devices.Where(dev => dev.DeviceId == message.deviceId);
+
+                foreach (var device in targets.ToList())
+                {
+                    device.SourceLost(message);
+                }
+            });
         }
 
         public void OnUpdateMessage(UpdateMessage updateMessage)

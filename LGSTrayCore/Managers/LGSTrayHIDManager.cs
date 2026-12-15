@@ -93,8 +93,7 @@ namespace LGSTrayCore.Managers
                 _daemonCts = null;
             }
 
-            await Task.Delay(1000);
-            return proc.ExitCode;
+            return proc.HasExited ? proc.ExitCode : -1;
         }
 
         public async Task StartAsync(CancellationToken cancellationToken)
@@ -121,36 +120,48 @@ namespace LGSTrayCore.Managers
                 cancellationToken
             );
 
+            var sub3 = await _subscriber.SubscribeAsync(
+                IPCMessageType.SOURCE_LOST,
+                x => _deviceEventBus.Publish((SourceLostMessage)x),
+                cancellationToken
+            );
+
             _diposeSubs = async () =>
             {
                 await sub1.DisposeAsync();
                 await sub2.DisposeAsync();
+                await sub3.DisposeAsync();
             };
 
             _ = Task.Run(async () =>
             {
-                int fastFailCount = 0;
+                // Keep the helper running for as long as the tray runs. Before, four quick
+                // failures stopped the restarts for good and the tray went on showing the last
+                // readings as if they were current.
+                var restartPolicy = new RestartPolicy();
 
                 while (!_cts.Token.IsCancellationRequested)
                 {
                     DateTime then = DateTime.Now;
-                    int ret = await DaemonLoop();
-
-                    // Daemon returns -1 on .Kill(), assume its user
-                    if ((ret != -1) || (DateTime.Now - then).TotalSeconds < 20)
+                    try
                     {
-                        fastFailCount++;
+                        await DaemonLoop();
                     }
-                    else
+                    catch (Exception)
                     {
-                        fastFailCount = 0;
+                        // Could not start or watch the helper; treated like a quick exit.
                     }
 
-                    if (fastFailCount > 3)
+                    if (_cts.Token.IsCancellationRequested) { break; }
+
+                    // Everything the helper was reading is unknown until the new one reports.
+                    _deviceEventBus.Publish(new SourceLostMessage(SourceLostMessage.AllDevices, SourceLostMessage.AllDevices, DateTimeOffset.Now));
+
+                    try
                     {
-                        // Notify user?
-                        break;
+                        await Task.Delay(restartPolicy.NextDelay(DateTime.Now - then), _cts.Token);
                     }
+                    catch (OperationCanceledException) { break; }
                 }
             }, CancellationToken.None);
 

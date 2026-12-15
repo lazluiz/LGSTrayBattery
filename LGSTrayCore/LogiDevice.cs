@@ -52,6 +52,12 @@ namespace LGSTrayCore
             }
         }
 
+        /// <summary>True for devices read by the native helper (they report a source); G Hub's don't.</summary>
+        public bool IsNative { get; protected set; }
+
+        /// <summary>The connections this device has been read through.</summary>
+        public DeviceSources Sources { get; } = new();
+
         public Func<Task>? UpdateBatteryFunc;
         public async Task UpdateBatteryAsync()
         {

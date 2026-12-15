@@ -70,6 +70,24 @@ namespace LGSTrayUI
             BatteryVoltage = updateMessage.batteryMVolt / 1000.0;
             BatteryMileage = updateMessage.Mileage;
             LastUpdate = updateMessage.updateTime;
+
+            if (!string.IsNullOrEmpty(updateMessage.sourceKey))
+            {
+                IsNative = true;
+                Sources.Seen(updateMessage.sourceKey);
+            }
+        }
+
+        public void SourceLost(SourceLostMessage message)
+        {
+            if (message.deviceId == SourceLostMessage.AllDevices)
+            {
+                Sources.LoseAll();
+            }
+            else
+            {
+                Sources.Lost(message.sourceKey);
+            }
         }
     }
 }

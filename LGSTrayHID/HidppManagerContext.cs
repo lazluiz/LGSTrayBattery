@@ -84,7 +84,14 @@ namespace LGSTrayHID
             _ = HidWinApiGetContainerId(dev, out Guid containerId);
             HelperLog.Write($"Interface {pending.MessageType} {pending.Path} container {containerId}");
 
-            var devices = _registry.GetOrAdd(containerId, pending.Path, () => new HidppDevices(containerId));
+            var devices = _registry.GetOrAdd(containerId, pending.Path, () =>
+            {
+                var created = new HidppDevices(containerId);
+                created.SourceLost += (identifier, sourceKey) => SignalDeviceEvent(
+                    IPCMessageType.SOURCE_LOST,
+                    new SourceLostMessage(identifier, sourceKey, DateTimeOffset.Now));
+                return created;
+            });
 
             switch (pending.MessageType)
             {
