@@ -152,8 +152,8 @@ namespace LGSTrayHID
             _devLong = devLong;
             if (_devShort == IntPtr.Zero)
             {
-                // Some cabled devices expose only the long collection. Give the short one a moment
-                // to show up, then set up on the long one alone.
+                // A cabled device may expose only the long collection (not yet confirmed for the
+                // G703). Give the short one a moment to show up, then set up on the long one alone.
                 _ = SafeTask.Run(async () =>
                 {
                     await Task.Delay(LongOnlyGrace);

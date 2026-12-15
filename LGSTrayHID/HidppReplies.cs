@@ -38,8 +38,8 @@
         /// <summary>
         /// Whether <paramref name="reply"/> answers the HID++ 2.0 <paramref name="request"/>: same
         /// device index, feature index and function/software id byte; or an error naming them.
-        /// Matching on less let a late reply to an earlier request (a slow ping, the previous
-        /// feature in an enumeration) be read as this one's answer.
+        /// A late reply to an earlier request (a slow ping, the previous feature in an
+        /// enumeration) differs in one of these, so it is not taken as this one's answer.
         /// </summary>
         public static ReplyMatch Match20(byte[] request, byte[] reply)
         {

@@ -1,9 +1,8 @@
-namespace LGSTrayHID
+﻿namespace LGSTrayHID
 {
     /// <summary>
     /// At most one running session per device index. A session is setup-with-retries then polling,
-    /// and runs until its link goes down. Before this, every link-up started another endless polling
-    /// loop and none was ever stopped.
+    /// and runs until its link goes down; a new link-up replaces the running session.
     /// </summary>
     public sealed class DeviceSessions(Func<byte, CancellationToken, Task> runSession)
     {

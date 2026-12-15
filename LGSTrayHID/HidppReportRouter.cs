@@ -1,4 +1,4 @@
-namespace LGSTrayHID
+﻿namespace LGSTrayHID
 {
     public enum ReportKind
     {
@@ -15,8 +15,8 @@ namespace LGSTrayHID
     public readonly record struct DeviceConnection(byte DeviceIdx, bool LinkUp);
 
     /// <summary>
-    /// Sorts incoming HID++ reports. Before this, everything but link-up announcements went to
-    /// the 5-slot reply channel, so device events were dropped and could push out real replies.
+    /// Sorts incoming HID++ reports, so only replies reach the request/reply channel and device
+    /// events and link changes are handled as they arrive.
     /// </summary>
     public static class HidppReportRouter
     {

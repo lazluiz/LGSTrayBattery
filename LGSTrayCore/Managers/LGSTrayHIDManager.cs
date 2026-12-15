@@ -135,9 +135,8 @@ namespace LGSTrayCore.Managers
 
             _ = Task.Run(async () =>
             {
-                // Keep the helper running for as long as the tray runs. Before, four quick
-                // failures stopped the restarts for good and the tray went on showing the last
-                // readings as if they were current.
+                // Keep the helper running for as long as the tray runs: without it, the tray's
+                // readings stop updating while still looking current.
                 var restartPolicy = new RestartPolicy();
 
                 while (!_cts.Token.IsCancellationRequested)

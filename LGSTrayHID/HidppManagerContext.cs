@@ -13,8 +13,9 @@ namespace LGSTrayHID
         public static HidppManagerContext Instance => _instance;
 
         /// <summary>
-        /// A HID interface reported by hotplug. The path is copied out inside the callback:
-        /// hidapi frees the <see cref="HidDeviceInfo"/> it passes once the callback returns.
+        /// A HID interface reported by hotplug. The path is copied out inside the callback: the
+        /// <see cref="HidDeviceInfo"/> hidapi passes belongs to hidapi, and nothing guarantees it
+        /// outlives the callback.
         /// </summary>
         private readonly record struct PendingInterface(string Path, HidppMessageType MessageType);
 
