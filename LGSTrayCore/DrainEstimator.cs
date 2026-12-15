@@ -28,6 +28,13 @@ namespace LGSTrayCore
         public const double DropSize = 5;
         public const int MaxSamples = 10;
 
+        /// <summary>
+        /// How far above the start a reading must be to restart the drop. Voltage-derived levels
+        /// wobble by a point or two; restarting on every 1-point rise would start drops at the top
+        /// of a wobble and end them at the bottom of the next, measuring short drops as 5.
+        /// </summary>
+        public const double RestartRise = 2;
+
         /// <summary>Feeds one reading into <paramref name="history"/>; true when it changed.</summary>
         public static bool Observe(DeviceDrainHistory history, double level, PowerSupplyStatus status, DateTimeOffset time, TimeSpan maxGap)
         {
@@ -68,7 +75,7 @@ namespace LGSTrayCore
             }
             history.LastReading = time;
 
-            if (level > anchor)
+            if (level >= anchor + RestartRise)
             {
                 history.AnchorLevel = level;
                 history.AnchorUseHours = 0;

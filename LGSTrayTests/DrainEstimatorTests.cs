@@ -99,13 +99,23 @@ public class DrainEstimatorTests
     }
 
     [Fact]
-    public void ReadingAboveAnchor_RestartsDrop()
+    public void RiseOfTwo_RestartsDrop()
+    {
+        var h = new DeviceDrainHistory();
+        Observe(h, 60, T0);
+        Observe(h, 62, T0 + Poll);
+        Assert.Equal(62, h.AnchorLevel);
+        Assert.Equal(0, h.AnchorUseHours);
+    }
+
+    [Fact]
+    public void RiseOfOne_IsWobble_KeepsDrop()
     {
         var h = new DeviceDrainHistory();
         Observe(h, 60, T0);
         Observe(h, 61, T0 + Poll);
-        Assert.Equal(61, h.AnchorLevel);
-        Assert.Equal(0, h.AnchorUseHours);
+        Assert.Equal(60, h.AnchorLevel);
+        Assert.Equal(10.0 / 60, h.AnchorUseHours, 6);
     }
 
     [Fact]
