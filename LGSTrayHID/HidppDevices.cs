@@ -47,7 +47,15 @@ namespace LGSTrayHID
         private int _disposeCount = 0;
         public bool Disposed => _disposeCount > 0;
 
-        public HidppDevices() { }
+        /// <summary>The physical device (Windows container) these interfaces belong to.</summary>
+        public Guid ContainerId { get; }
+
+        public HidppDevices() : this(Guid.Empty) { }
+
+        public HidppDevices(Guid containerId)
+        {
+            ContainerId = containerId;
+        }
 
         public void Dispose()
         {
@@ -72,10 +80,13 @@ namespace LGSTrayHID
         }
 
         public async Task SetDevShort(nint devShort)
-        { 
+        {
             if (_devShort != IntPtr.Zero)
             {
-                throw new ReadOnlyException();
+                // The same interface reported twice: keep the handle in use.
+                HelperLog.Write($"Container {ContainerId}: short interface already open, closing duplicate");
+                HidClose(devShort);
+                return;
             }
             _devShort = devShort;
             await SetUp();
@@ -85,7 +96,9 @@ namespace LGSTrayHID
         {
             if (_devLong != IntPtr.Zero)
             {
-                throw new ReadOnlyException();
+                HelperLog.Write($"Container {ContainerId}: long interface already open, closing duplicate");
+                HidClose(devLong);
+                return;
             }
             _devLong = devLong;
             await SetUp();
@@ -93,25 +106,35 @@ namespace LGSTrayHID
 
         private async Task ReadThread(HidDevicePtr dev, int bufferSize)
         {
-            byte[] buffer = new byte[bufferSize];
-            while(_isReading)
+            try
             {
-                var ret = dev.Read(buffer, bufferSize, READ_TIMEOUT);
-                if (!_isReading) { break; }
-
-                if (ret < 0)
+                byte[] buffer = new byte[bufferSize];
+                while (_isReading)
                 {
-                    break;
-                }
-                else if (ret == 0)
-                {
-                    continue;
-                }
+                    var ret = dev.Read(buffer, bufferSize, READ_TIMEOUT);
+                    if (!_isReading) { break; }
 
-                await ProcessMessgage(buffer);
+                    if (ret < 0)
+                    {
+                        HelperLog.Write($"Container {ContainerId}: read failed, interface closed");
+                        break;
+                    }
+                    else if (ret == 0)
+                    {
+                        continue;
+                    }
+
+                    await ProcessMessgage(buffer);
+                }
             }
-
-            HidClose(dev);
+            catch (Exception ex)
+            {
+                HelperLog.Error($"read container {ContainerId}", ex);
+            }
+            finally
+            {
+                HidClose(dev);
+            }
         }
 
         private async Task ProcessMessgage(byte[] buffer)
@@ -121,16 +144,13 @@ namespace LGSTrayHID
                 byte deviceIdx = buffer[1];
                 if (true || !_deviceCollection.ContainsKey(deviceIdx))
                 {
-                    _deviceCollection[deviceIdx] = new(this, deviceIdx);
-                    new Thread(async () =>
+                    var device = new HidppDevice(this, deviceIdx);
+                    _deviceCollection[deviceIdx] = device;
+                    _ = SafeTask.Run(async () =>
                     {
-                        try
-                        {
-                            await Task.Delay(1000);
-                            await _deviceCollection[deviceIdx].InitAsync();
-                        }
-                        catch (Exception) { }
-                    }).Start();
+                        await Task.Delay(1000);
+                        await device.InitAsync();
+                    }, $"init device {deviceIdx}");
                 }
             }
             else
@@ -294,15 +314,19 @@ namespace LGSTrayHID
             Console.WriteLine("Device ready");
 #endif
 
-            Thread t1 = new(async () => { await ReadThread(_devShort, 7); })
+            HidDevicePtr devShort = _devShort;
+            HidDevicePtr devLong = _devLong;
+            Thread t1 = new(() => ReadThread(devShort, 7).GetAwaiter().GetResult())
             {
-                Priority = ThreadPriority.BelowNormal
+                Priority = ThreadPriority.BelowNormal,
+                IsBackground = true,
             };
             t1.Start();
 
-            Thread t2 = new(async () => { await ReadThread(_devLong, 20); })
+            Thread t2 = new(() => ReadThread(devLong, 20).GetAwaiter().GetResult())
             {
-                Priority = ThreadPriority.BelowNormal
+                Priority = ThreadPriority.BelowNormal,
+                IsBackground = true,
             };
             t2.Start();
 

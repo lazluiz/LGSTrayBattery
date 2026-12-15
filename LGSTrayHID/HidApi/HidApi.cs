@@ -37,6 +37,20 @@ namespace LGSTrayHID.HidApi
             return _HidOpenPath(dev.Path);
         }
 
+        /// <summary>Opens a device by its path string (as captured from a <see cref="HidDeviceInfo"/>).</summary>
+        internal static unsafe nint HidOpenPath(string path)
+        {
+            nint p = Marshal.StringToHGlobalAnsi(path);
+            try
+            {
+                return _HidOpenPath((byte*)p);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(p);
+            }
+        }
+
         [LibraryImport("hidapi", EntryPoint = "hid_close")]
         internal static unsafe partial void HidClose(nint dev);
 

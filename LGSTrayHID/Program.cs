@@ -17,6 +17,16 @@ namespace LGSTrayHID
     {
         static async Task Main(string[] args)
         {
+            HelperLog.Init(Path.Combine(AppContext.BaseDirectory, "LGSTrayHID.log"));
+            HelperLog.Write($"Helper started (pid {Environment.ProcessId})");
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+                HelperLog.Write($"FATAL unhandled exception: {e.ExceptionObject}");
+            TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                HelperLog.Error("unobserved task", e.Exception);
+                e.SetObserved();
+            };
+
             var builder = Host.CreateEmptyApplicationBuilder(null);
             builder.Configuration.AddTomlFile("appsettings.toml");
 

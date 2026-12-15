@@ -221,7 +221,7 @@ namespace LGSTrayHID
 
             await Task.Delay(1000);
 
-            _ = Task.Run(async () =>
+            _ = SafeTask.Run(async () =>
             {
                 if (_getBatteryAsync == null) { return; }
 
@@ -241,7 +241,7 @@ namespace LGSTrayHID
                     await UpdateBattery();
                     await Task.Delay(GlobalSettings.settings.RetryTime * 1000);
                 }
-            });
+            }, $"poll {DeviceName}");
 
             return true;
         }

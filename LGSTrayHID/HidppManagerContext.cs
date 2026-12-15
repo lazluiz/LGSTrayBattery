@@ -1,4 +1,4 @@
-﻿using static LGSTrayHID.HidApi.HidApi;
+using static LGSTrayHID.HidApi.HidApi;
 using static LGSTrayHID.HidApi.HidApiWinApi;
 using static LGSTrayHID.HidApi.HidApiHotPlug;
 using LGSTrayHID.HidApi;
@@ -12,9 +12,18 @@ namespace LGSTrayHID
         public static readonly HidppManagerContext _instance = new();
         public static HidppManagerContext Instance => _instance;
 
-        private readonly Dictionary<string, Guid> _containerMap = [];
-        private readonly Dictionary<Guid, HidppDevices> _deviceMap = [];
-        private readonly BlockingCollection<HidDeviceInfo> _deviceQueue = [];
+        /// <summary>
+        /// A HID interface reported by hotplug. The path is copied out inside the callback:
+        /// hidapi frees the <see cref="HidDeviceInfo"/> it passes once the callback returns.
+        /// </summary>
+        private readonly record struct PendingInterface(string Path, HidppMessageType MessageType);
+
+        private readonly ContainerRegistry _registry = new();
+        private readonly BlockingCollection<PendingInterface> _deviceQueue = [];
+
+        // Keep the delegates alive for as long as hidapi may call them.
+        private unsafe HidApiHotPlugEventCallbackFn? _arrivedCallback;
+        private unsafe HidApiHotPlugEventCallbackFn? _leftCallback;
 
         public delegate void HidppDeviceEventHandler(IPCMessageType messageType, IPCMessage message);
 
@@ -32,71 +41,77 @@ namespace LGSTrayHID
 
         public void SignalDeviceEvent(IPCMessageType messageType, IPCMessage message)
         {
-            HidppDeviceEvent?.Invoke(messageType, message);
+            try
+            {
+                HidppDeviceEvent?.Invoke(messageType, message);
+            }
+            catch (Exception ex)
+            {
+                HelperLog.Error($"publish {messageType}", ex);
+            }
         }
 
         private unsafe int EnqueueDevice(HidHotPlugCallbackHandle _, HidDeviceInfo* device, HidApiHotPlugEvent hidApiHotPlugEvent, nint __)
         {
-            if (hidApiHotPlugEvent == HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_ARRIVED)
+            try
             {
-                _deviceQueue.Add(*device);
+                if (hidApiHotPlugEvent == HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_ARRIVED)
+                {
+                    var messageType = (*device).GetHidppMessageType();
+                    if (messageType is HidppMessageType.SHORT or HidppMessageType.LONG)
+                    {
+                        _deviceQueue.Add(new((*device).GetPath(), messageType));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                HelperLog.Error("hotplug arrived", ex);
             }
 
             return 0;
         }
 
-        private async Task<int> InitDevice(HidDeviceInfo deviceInfo)
+        private async Task InitDevice(PendingInterface pending)
         {
-            var messageType = (deviceInfo).GetHidppMessageType();
-            switch (messageType)
+            HidDevicePtr dev = HidOpenPath(pending.Path);
+            if (dev == IntPtr.Zero)
             {
-                case HidppMessageType.NONE:
-                case HidppMessageType.VERY_LONG:
-                    return 0;
+                HelperLog.Write($"Could not open {pending.Path}");
+                return;
             }
 
-            string devPath = (deviceInfo).GetPath();
-
-            HidDevicePtr dev = HidOpenPath(ref deviceInfo);
             _ = HidWinApiGetContainerId(dev, out Guid containerId);
+            HelperLog.Write($"Interface {pending.MessageType} {pending.Path} container {containerId}");
 
-#if DEBUG
-            Console.WriteLine(devPath);
-            Console.WriteLine(containerId.ToString());
-            Console.WriteLine("x{0:X04}", (deviceInfo).Usage);
-            Console.WriteLine("x{0:X04}", (deviceInfo).UsagePage);
-            Console.WriteLine();
-#endif
+            var devices = _registry.GetOrAdd(containerId, pending.Path, () => new HidppDevices(containerId));
 
-            if (!_deviceMap.TryGetValue(containerId, out HidppDevices? value))
-            {
-                value = new();
-                _deviceMap[containerId] = value;
-                _containerMap[devPath] = containerId;
-            }
-
-            switch (messageType)
+            switch (pending.MessageType)
             {
                 case HidppMessageType.SHORT:
-                    await value.SetDevShort(dev);
+                    await devices.SetDevShort(dev);
                     break;
                 case HidppMessageType.LONG:
-                    await value.SetDevLong(dev);
+                    await devices.SetDevLong(dev);
                     break;
             }
-
-            return 0;
         }
 
         private unsafe int DeviceLeft(HidHotPlugCallbackHandle callbackHandle, HidDeviceInfo* deviceInfo, HidApiHotPlugEvent hidApiHotPlugEvent, nint userData)
         {
-            string devPath = (*deviceInfo).GetPath();
-
-            if (_containerMap.TryGetValue(devPath, out var containerId))
+            try
             {
-                _deviceMap[containerId].Dispose();
-                _deviceMap.Remove(containerId);
-                _containerMap.Remove(devPath);
+                string devPath = (*deviceInfo).GetPath();
+                var devices = _registry.RemovePath(devPath);
+                if (devices != null)
+                {
+                    HelperLog.Write($"Container {devices.ContainerId} left");
+                    devices.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                HelperLog.Error("hotplug left", ex);
             }
 
             return 0;
@@ -104,30 +119,33 @@ namespace LGSTrayHID
 
         public void Start(CancellationToken cancellationToken)
         {
-            new Thread(async () =>
+            _ = SafeTask.Run(async () =>
             {
-                while (!cancellationToken.IsCancellationRequested)
+                foreach (var pending in _deviceQueue.GetConsumingEnumerable(cancellationToken))
                 {
-                    var dev = _deviceQueue.Take();
-                    if (cancellationToken.IsCancellationRequested)
+                    try
                     {
-                        break;
+                        await InitDevice(pending);
                     }
-
-                    await InitDevice(dev);
+                    catch (Exception ex)
+                    {
+                        HelperLog.Error($"init {pending.Path}", ex);
+                    }
                 }
-            }).Start();
+            }, "device queue");
 
             unsafe
             {
-                HidHotplugRegisterCallback(0x046D, 0x00, HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_ARRIVED, HidApiHotPlugFlag.HID_API_HOTPLUG_ENUMERATE, EnqueueDevice, IntPtr.Zero, (int*)IntPtr.Zero);
-                HidHotplugRegisterCallback(0x046D, 0x00, HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_LEFT, HidApiHotPlugFlag.NONE, DeviceLeft, IntPtr.Zero, (int*)IntPtr.Zero);
+                _arrivedCallback = EnqueueDevice;
+                _leftCallback = DeviceLeft;
+                HidHotplugRegisterCallback(0x046D, 0x00, HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_ARRIVED, HidApiHotPlugFlag.HID_API_HOTPLUG_ENUMERATE, _arrivedCallback, IntPtr.Zero, (int*)IntPtr.Zero);
+                HidHotplugRegisterCallback(0x046D, 0x00, HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_LEFT, HidApiHotPlugFlag.NONE, _leftCallback, IntPtr.Zero, (int*)IntPtr.Zero);
             }
         }
-    
+
         public async Task ForceBatteryUpdates()
         {
-            foreach (var (_, hidppDevice) in _deviceMap)
+            foreach (var hidppDevice in _registry.All())
             {
                 var tasks = hidppDevice.DeviceCollection
                     .Select(x => x.Value)
