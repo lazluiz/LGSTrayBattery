@@ -279,7 +279,7 @@ namespace LGSTrayHID
             await Task.Delay(1000, cancellationToken);
             try
             {
-                while (!await device.InitAsync())
+                while (!await device.InitAsync(cancellationToken))
                 {
                     var delay = backoff.Next();
                     HelperLog.Write($"Device {deviceIdx} on {SourceKey} did not answer setup; retrying in {delay.TotalSeconds:0}s");

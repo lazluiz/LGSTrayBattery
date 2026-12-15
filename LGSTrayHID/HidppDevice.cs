@@ -60,9 +60,9 @@ namespace LGSTrayHID
         /// answer completely, leaving the caller to retry; true once the device is set up
         /// (including devices that are ignored, such as disabled or nameless ones).
         /// </summary>
-        public async Task<bool> InitAsync()
+        public async Task<bool> InitAsync(CancellationToken cancellationToken = default)
         {
-            await _initSemaphore.WaitAsync();
+            await _initSemaphore.WaitAsync(cancellationToken);
             try
             {
                 Hidpp20 ret;
@@ -72,6 +72,7 @@ namespace LGSTrayHID
                 int successThresh = 3;
                 for (int i = 0; i < 10; i++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var ping = await _parent.Ping20(_deviceIdx, 100);
                     if (ping)
                     {
@@ -88,11 +89,11 @@ namespace LGSTrayHID
                 if (successCount < successThresh) { return false; }
 
                 // Find 0x0001 IFeatureSet
-                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, 0x00, 0x00 | SW_ID, 0x00, 0x01, 0x00 });
+                ret = await RequestAsync(new byte[7] { 0x10, _deviceIdx, 0x00, 0x00 | SW_ID, 0x00, 0x01, 0x00 }, cancellationToken);
                 if (!HidppReplies.TryParseFeatureIndex(ret, out byte featureSetIdx)) { return false; }
 
                 // Get Feature Count
-                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await RequestAsync(new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x00 | SW_ID, 0x00, 0x00, 0x00 }, cancellationToken);
                 if (!ret.HasParams(1)) { return false; }
                 int featureCount = ret.GetParam(0);
 
@@ -100,7 +101,7 @@ namespace LGSTrayHID
                 List<Hidpp20> replies = [];
                 for (byte i = 0; i <= featureCount; i++)
                 {
-                    replies.Add(await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x10 | SW_ID, i, 0x00, 0x00 }));
+                    replies.Add(await RequestAsync(new byte[7] { 0x10, _deviceIdx, featureSetIdx, 0x10 | SW_ID, i, 0x00, 0x00 }, cancellationToken));
                 }
 
                 var map = BuildFeatureMap(replies);
@@ -110,7 +111,7 @@ namespace LGSTrayHID
                 foreach (var (id, idx) in map) { _featureMap[id] = idx; }
                 _featureMap[0x0001] = featureSetIdx;
 
-                return await InitPopulateAsync();
+                return await InitPopulateAsync(cancellationToken);
             }
             finally
             {
@@ -119,7 +120,17 @@ namespace LGSTrayHID
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE0018:Inline variable declaration")]
-        private async Task<bool> InitPopulateAsync()
+        /// <summary>
+        /// Sends a setup request unless the session was cancelled: a replaced session must stop
+        /// talking, not finish its setup alongside the new one.
+        /// </summary>
+        private async Task<Hidpp20> RequestAsync(byte[] request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return await _parent.WriteRead20(_parent.RequestHandle, request);
+        }
+
+        private async Task<bool> InitPopulateAsync(CancellationToken cancellationToken)
         {
             Hidpp20 ret;
             byte featureId;
@@ -127,7 +138,7 @@ namespace LGSTrayHID
             // Device name
             if (_featureMap.TryGetValue(0x0005, out featureId))
             {
-                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await RequestAsync(new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 }, cancellationToken);
                 if (!ret.HasParams(1)) { return false; }
                 int nameLength = ret.GetParam(0);
 
@@ -135,7 +146,7 @@ namespace LGSTrayHID
 
                 while (name.Length < nameLength)
                 {
-                    ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x10 | SW_ID, (byte)name.Length, 0x00, 0x00 });
+                    ret = await RequestAsync(new byte[7] { 0x10, _deviceIdx, featureId, 0x10 | SW_ID, (byte)name.Length, 0x00, 0x00 }, cancellationToken);
                     if (!ret.HasParams(1)) { return false; }
                     name += Encoding.UTF8.GetString(ret.GetParams());
                 }
@@ -151,7 +162,7 @@ namespace LGSTrayHID
                     }
                 };
 
-                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await RequestAsync(new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 }, cancellationToken);
                 if (!ret.HasParams(1)) { return false; }
                 DeviceType = ret.GetParam(0);
             }
@@ -163,7 +174,7 @@ namespace LGSTrayHID
 
             if (_featureMap.TryGetValue(0x0003, out featureId))
             {
-                ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 });
+                ret = await RequestAsync(new byte[7] { 0x10, _deviceIdx, featureId, 0x00 | SW_ID, 0x00, 0x00, 0x00 }, cancellationToken);
                 if (!ret.HasParams(15)) { return false; }
 
                 string unitId = BitConverter.ToString(ret.GetParams().ToArray(), 1, 4).Replace("-", string.Empty);
@@ -173,7 +184,7 @@ namespace LGSTrayHID
                 string? serialNumber = null;
                 if (serialNumberSupported)
                 {
-                    ret = await _parent.WriteRead20(_parent.RequestHandle, new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 });
+                    ret = await RequestAsync(new byte[7] { 0x10, _deviceIdx, featureId, 0x20 | SW_ID, 0x00, 0x00, 0x00 }, cancellationToken);
                     if (!ret.HasParams(11)) { return false; }
                     serialNumber = BitConverter.ToString(ret.GetParams().ToArray(), 0, 11).Replace("-", string.Empty);
                 }
@@ -213,6 +224,8 @@ namespace LGSTrayHID
                 _ => null
             };
 
+            // A session replaced or ended during setup must not announce the device.
+            cancellationToken.ThrowIfCancellationRequested();
             HidppManagerContext.Instance.SignalDeviceEvent(
                 IPCMessageType.INIT,
                 new InitMessage(Identifier, DeviceName, _getBatteryAsync != null, (DeviceType)DeviceType)
