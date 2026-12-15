@@ -1,13 +1,6 @@
 ﻿using LGSTrayHID.HidApi;
-using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Data;
-using System.Linq;
-using System.Reflection.Metadata.Ecma335;
-using System.Text;
+using System.Collections.Concurrent;
 using System.Threading.Channels;
-using System.Threading.Tasks;
 
 using static LGSTrayHID.HidApi.HidApi;
 
@@ -21,15 +14,29 @@ namespace LGSTrayHID
         private bool _isReading = true;
         private const int READ_TIMEOUT = 100;
 
-        private readonly Dictionary<ushort, HidppDevice> _deviceCollection = [];
+        // Several device sessions share one connection; a request waits this long for its turn.
+        private const int LOCK_TIMEOUT = 1000;
+
+        private readonly ConcurrentDictionary<ushort, HidppDevice> _deviceCollection = [];
         public IReadOnlyDictionary<ushort, HidppDevice> DeviceCollection => _deviceCollection;
+
+        private readonly DeviceSessions _sessions;
+
+        /// <summary>
+        /// Raised when a device that was set up stops being reachable through this connection:
+        /// (device identifier, source key).
+        /// </summary>
+        public event Action<string, string>? SourceLost;
+
+        /// <summary>Names this connection as a source of readings, for the tray to track.</summary>
+        public string SourceKey => $"recv:{ContainerId}";
 
         private readonly SemaphoreSlim _semaphore = new(1, 1);
         private readonly Channel<byte[]> _channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(5)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
-            SingleWriter = true,
+            SingleWriter = false, // the short and long read threads both write
         });
 
         private HidDevicePtr _devShort = IntPtr.Zero;
@@ -55,6 +62,7 @@ namespace LGSTrayHID
         public HidppDevices(Guid containerId)
         {
             ContainerId = containerId;
+            _sessions = new DeviceSessions(RunSessionAsync);
         }
 
         public void Dispose()
@@ -68,6 +76,15 @@ namespace LGSTrayHID
             if (Interlocked.Increment(ref _disposeCount) == 1)
             {
                 _isReading = false;
+
+                if (disposing)
+                {
+                    _sessions.StopAll();
+                    foreach (var device in _deviceCollection.Values)
+                    {
+                        RaiseSourceLost(device);
+                    }
+                }
 
                 _devShort = IntPtr.Zero;
                 _devLong = IntPtr.Zero;
@@ -156,7 +173,6 @@ namespace LGSTrayHID
                 case ReportKind.DeviceConnection:
                     if (HidppReportRouter.ParseConnection(report) is { } connection)
                     {
-                        OnConnection(connection);
                         ConnectionChanged?.Invoke(connection);
                     }
                     break;
@@ -168,23 +184,69 @@ namespace LGSTrayHID
 
         private void OnConnection(DeviceConnection connection)
         {
-            if (!connection.LinkUp) { return; }
+            if (connection.LinkUp)
+            {
+                _sessions.LinkUp(connection.DeviceIdx);
+            }
+            else
+            {
+                _sessions.LinkDown(connection.DeviceIdx);
+                if (_deviceCollection.TryGetValue(connection.DeviceIdx, out var device))
+                {
+                    RaiseSourceLost(device);
+                }
+            }
+        }
 
-            byte deviceIdx = connection.DeviceIdx;
+        private void OnDeviceEvent(byte deviceIdx, byte featureIndex)
+        {
+            if (_deviceCollection.TryGetValue(deviceIdx, out var device) && device.BatteryFeatureIndex == featureIndex)
+            {
+                _ = SafeTask.Run(device.UpdateBattery, $"battery event {device.DeviceName}");
+            }
+        }
+
+        private void RaiseSourceLost(HidppDevice device)
+        {
+            if (string.IsNullOrEmpty(device.Identifier)) { return; }
+            HelperLog.Write($"{device.DeviceName} ({device.Identifier}) lost on {SourceKey}");
+            SourceLost?.Invoke(device.Identifier, SourceKey);
+        }
+
+        /// <summary>
+        /// One device's session: set it up, retrying with backoff until it answers, then poll it
+        /// until the link goes down (cancellation).
+        /// </summary>
+        private async Task RunSessionAsync(byte deviceIdx, CancellationToken cancellationToken)
+        {
             var device = new HidppDevice(this, deviceIdx);
             _deviceCollection[deviceIdx] = device;
-            _ = SafeTask.Run(async () =>
+
+            var backoff = new Backoff(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(60));
+            await Task.Delay(1000, cancellationToken);
+            try
             {
-                await Task.Delay(1000);
-                await device.InitAsync();
-            }, $"init device {deviceIdx}");
+                while (!await device.InitAsync())
+                {
+                    var delay = backoff.Next();
+                    HelperLog.Write($"Device {deviceIdx} on {SourceKey} did not answer setup; retrying in {delay.TotalSeconds:0}s");
+                    await Task.Delay(delay, cancellationToken);
+                }
+
+                HelperLog.Write($"{device.DeviceName} ({device.Identifier}) ready on {SourceKey}");
+                await device.PollAsync(cancellationToken);
+            }
+            catch (ObjectDisposedException) when (Disposed)
+            {
+                // The connection went away mid-request; the session simply ends.
+            }
         }
 
         public async Task<byte[]> WriteRead10(HidDevicePtr hidDevicePtr, byte[] buffer, int timeout = 100)
         {
             ObjectDisposedException.ThrowIf(_disposeCount > 0, this);
 
-            bool locked = await _semaphore.WaitAsync(100);
+            bool locked = await _semaphore.WaitAsync(LOCK_TIMEOUT);
             if (!locked)
             {
                 return [];
@@ -224,7 +286,7 @@ namespace LGSTrayHID
         {
             ObjectDisposedException.ThrowIf(_disposeCount > 0, this);
 
-            bool locked = await _semaphore.WaitAsync(100);
+            bool locked = await _semaphore.WaitAsync(LOCK_TIMEOUT);
             if (!locked)
             {
                 return (Hidpp20)Array.Empty<byte>();
@@ -279,49 +341,6 @@ namespace LGSTrayHID
             }
 
             return (ret.GetFeatureIndex() == 0x00) && (ret.GetSoftwareId() == SW_ID) && (ret.GetParam(2) == pingPayload);
-
-            //bool locked = await _semaphore.WaitAsync(100);
-            //if (!locked)
-            //{
-            //    return false;
-            //}
-
-            //try
-            //{
-            //    byte pingPayload = ++PING_PAYLOAD;
-            //    Hidpp20 buffer = new byte[7] { 0x10, deviceId, 0x00, 0x10 | SW_ID, 0x00, 0x00, pingPayload };
-            //    await _devShort.WriteAsync((byte[])buffer);
-
-            //    CancellationTokenSource cts = new();
-            //    cts.CancelAfter(timeout);
-
-            //    Hidpp20 ret;
-            //    while (!cts.IsCancellationRequested)
-            //    {
-            //        try
-            //        {
-            //            ret = await _channel.Reader.ReadAsync(cts.Token);
-
-            //            if (!ignoreHIDPP10 && (ret.GetFeatureIndex() == 0x8F))
-            //            {
-            //                // HID++ 1.0 response or timeout
-            //                break;
-            //            }
-
-            //            if ((ret.GetFeatureIndex() == 0x00) && (ret.GetSoftwareId() == SW_ID) && (ret.GetParam(2) == pingPayload))
-            //            {
-            //                return true;
-            //            }
-            //        }
-            //        catch (OperationCanceledException) { break; }
-            //    }
-
-            //    return false;
-            //}
-            //finally
-            //{
-            //    _semaphore.Release();
-            //}
         }
 
         private async Task SetUp()
@@ -334,6 +353,9 @@ namespace LGSTrayHID
 #if DEBUG
             Console.WriteLine("Device ready");
 #endif
+
+            ConnectionChanged += OnConnection;
+            DeviceEventReceived += OnDeviceEvent;
 
             HidDevicePtr devShort = _devShort;
             HidDevicePtr devLong = _devLong;
@@ -371,22 +393,15 @@ namespace LGSTrayHID
 
             await Task.Delay(500);
 
-            if (_deviceCollection.Count == 0)
+            if (_deviceCollection.IsEmpty)
             {
-                // Fail to enumerate devices
+                // No arrival announcements: find paired devices by pinging each slot
                 for (byte i = 1; i <= 6; i++)
                 {
-                    var ping = await Ping20(i, 100, false);
-                    if (ping)
+                    if (await Ping20(i, 100, false))
                     {
-                        var deviceIdx = i;
-                        _deviceCollection[deviceIdx] = new(this, deviceIdx);
+                        _sessions.LinkUp(i);
                     }
-                }
-
-                foreach ((_, var device) in _deviceCollection)
-                {
-                    _ = await device.InitAsync();
                 }
             }
         }

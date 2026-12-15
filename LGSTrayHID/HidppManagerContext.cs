@@ -1,4 +1,4 @@
-using static LGSTrayHID.HidApi.HidApi;
+﻿using static LGSTrayHID.HidApi.HidApi;
 using static LGSTrayHID.HidApi.HidApiWinApi;
 using static LGSTrayHID.HidApi.HidApiHotPlug;
 using LGSTrayHID.HidApi;
@@ -149,7 +149,7 @@ namespace LGSTrayHID
             {
                 var tasks = hidppDevice.DeviceCollection
                     .Select(x => x.Value)
-                    .Select(x => x.UpdateBattery(true));
+                    .Select(x => x.UpdateBattery());
 
                 await Task.WhenAll(tasks);
             }

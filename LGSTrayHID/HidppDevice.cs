@@ -22,7 +22,6 @@ namespace LGSTrayHID
         public int DeviceType { get; private set; } = 3;
         public string Identifier { get; private set; } = string.Empty;
 
-        private BatteryUpdateReturn lastBatteryReturn;
         private DateTimeOffset lastUpdate = DateTimeOffset.MinValue;
 
         private readonly HidppDevices _parent;
@@ -219,56 +218,60 @@ namespace LGSTrayHID
                 new InitMessage(Identifier, DeviceName, _getBatteryAsync != null, (DeviceType)DeviceType)
             );
 
-            await Task.Delay(1000);
-
-            _ = SafeTask.Run(async () =>
-            {
-                if (_getBatteryAsync == null) { return; }
-
-                while (true)
-                {
-                    var now = DateTimeOffset.Now;
-#if DEBUG
-                    var expectedUpdateTime = lastUpdate.AddSeconds(1);
-#else
-                    var expectedUpdateTime = lastUpdate.AddSeconds(GlobalSettings.settings.PollPeriod);
-#endif
-                    if (now < expectedUpdateTime)
-                    {
-                        await Task.Delay((int)(expectedUpdateTime - now).TotalMilliseconds);
-                    }
-
-                    await UpdateBattery();
-                    await Task.Delay(GlobalSettings.settings.RetryTime * 1000);
-                }
-            }, $"poll {DeviceName}");
-
             return true;
         }
 
-        public async Task UpdateBattery(bool forceIpcUpdate = false)
+        /// <summary>The index of the battery feature this device is read through, if any.</summary>
+        public byte? BatteryFeatureIndex => _getBatteryAsync switch
         {
-            if (Parent.Disposed) { return; }
+            null => null,
+            _ when _featureMap.TryGetValue(0x1000, out var i) => i,
+            _ when _featureMap.TryGetValue(0x1001, out var i) => i,
+            _ when _featureMap.TryGetValue(0x1004, out var i) => i,
+            _ => null,
+        };
+
+        /// <summary>
+        /// Reads the battery until cancelled: every <c>pollPeriod</c> after a good read, every
+        /// <c>retryTime</c> after a failed one.
+        /// </summary>
+        public async Task PollAsync(CancellationToken cancellationToken)
+        {
             if (_getBatteryAsync == null) { return; }
 
-            var ret = await _getBatteryAsync.Invoke(this);
+            await Task.Delay(1000, cancellationToken);
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                bool ok = await UpdateBattery();
+#if DEBUG
+                int delaySeconds = ok ? 1 : GlobalSettings.settings.RetryTime;
+#else
+                int delaySeconds = ok ? GlobalSettings.settings.PollPeriod : GlobalSettings.settings.RetryTime;
+#endif
+                await Task.Delay(TimeSpan.FromSeconds(delaySeconds), cancellationToken);
+            }
+        }
 
-            if (ret == null) { return; }
+        /// <summary>
+        /// Reads the battery once and publishes the reading. Every good read is published, changed
+        /// or not, so the tray's "last seen" stays true. Returns whether the read succeeded.
+        /// </summary>
+        public async Task<bool> UpdateBattery()
+        {
+            if (Parent.Disposed) { return false; }
+            if (_getBatteryAsync == null) { return false; }
+
+            var ret = await _getBatteryAsync.Invoke(this);
+            if (ret == null) { return false; }
 
             var batStatus = ret.Value;
             lastUpdate = DateTimeOffset.Now;
 
-            if (forceIpcUpdate || (batStatus == lastBatteryReturn))
-            {
-                // Don't report if no change
-                return;
-            }
-
-            lastBatteryReturn = batStatus;
             HidppManagerContext.Instance.SignalDeviceEvent(
                 IPCMessageType.UPDATE,
                 new UpdateMessage(Identifier, batStatus.batteryPercentage, batStatus.status, batStatus.batteryMVolt, lastUpdate)
             );
+            return true;
         }
     }
 }
