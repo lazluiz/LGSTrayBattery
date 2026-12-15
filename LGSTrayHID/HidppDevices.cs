@@ -31,6 +31,7 @@ namespace LGSTrayHID
         public string SourceKey => (Kind == ConnectionKind.Direct ? "wired:" : "recv:") + ContainerId;
 
         private readonly SemaphoreSlim _semaphore = new(1, 1);
+        private readonly HandleCloser _closer;
         private readonly Channel<byte[]> _channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(5)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
@@ -77,6 +78,7 @@ namespace LGSTrayHID
         {
             ContainerId = containerId;
             _sessions = new DeviceSessions(RunSessionAsync);
+            _closer = new HandleCloser(_semaphore);
         }
 
         public void Dispose()
@@ -98,10 +100,18 @@ namespace LGSTrayHID
                     {
                         RaiseSourceLost(device);
                     }
-                }
 
-                _devShort = IntPtr.Zero;
-                _devLong = IntPtr.Zero;
+                    // The handles stay set (a request already holding one must not see zero) and
+                    // are closed once no request or read thread can touch them.
+                    HidDevicePtr devShort = _devShort;
+                    HidDevicePtr devLong = _devLong;
+                    _ = SafeTask.Run(() => _closer.CloseWhenIdleAsync(() =>
+                    {
+                        if (devShort != IntPtr.Zero) { HidClose(devShort); }
+                        if (devLong != IntPtr.Zero) { HidClose(devLong); }
+                        HelperLog.Write($"Container {ContainerId}: handles closed");
+                    }), $"close container {ContainerId}");
+                }
             }
         }
 
@@ -160,6 +170,7 @@ namespace LGSTrayHID
 
         private async Task ReadThread(HidDevicePtr dev, int bufferSize)
         {
+            bool failed = false;
             try
             {
                 byte[] buffer = new byte[bufferSize];
@@ -170,7 +181,8 @@ namespace LGSTrayHID
 
                     if (ret < 0)
                     {
-                        HelperLog.Write($"Container {ContainerId}: read failed, interface closed");
+                        HelperLog.Write($"Container {ContainerId}: read failed, closing the connection");
+                        failed = true;
                         break;
                     }
                     else if (ret == 0)
@@ -184,10 +196,14 @@ namespace LGSTrayHID
             catch (Exception ex)
             {
                 HelperLog.Error($"read container {ContainerId}", ex);
+                failed = true;
             }
             finally
             {
-                HidClose(dev);
+                // A connection that can't be read is dead: dispose it, so a re-arrival of the same
+                // device gets a fresh one. The handles are closed by the closer, never here.
+                if (failed) { Dispose(); }
+                _closer.ReaderEnded();
             }
         }
 
@@ -358,6 +374,7 @@ namespace LGSTrayHID
             bool longOnly = (_devShort == IntPtr.Zero) && (_devLong != IntPtr.Zero);
             if (!shortAndLong && !longOnly) { return; }
             if (Interlocked.Exchange(ref _setUpStarted, 1) == 1) { return; }
+            if (Disposed) { return; }
 
             ConnectionChanged += OnConnection;
             DeviceEventReceived += OnDeviceEvent;
@@ -396,6 +413,7 @@ namespace LGSTrayHID
 
         private void StartReadThread(HidDevicePtr dev, int bufferSize)
         {
+            _closer.ReaderStarted();
             Thread thread = new(() => ReadThread(dev, bufferSize).GetAwaiter().GetResult())
             {
                 Priority = ThreadPriority.BelowNormal,
