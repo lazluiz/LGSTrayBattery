@@ -7,8 +7,9 @@ namespace LGSTrayCore;
 /// <summary>
 /// Moves this app's tray icon out of the Windows 11 overflow flyout, once.
 /// Explorer keeps one subkey per tray icon under <see cref="SettingsKeyPath"/>, created the first
-/// time the icon is shown. <c>IsPromoted</c> is absent until someone chooses: 1 shows the icon on
-/// the taskbar, 0 hides it. Only absent values are set, so a user who hides the icon keeps it hidden.
+/// time the icon is shown. <c>IsPromoted</c> is absent on entries nobody has toggled (seen on this
+/// machine); 1 shows the icon on the taskbar, 0 keeps it in the overflow. Only absent values are set,
+/// so an icon the user hid (assumed to be written as 0 by Settings) stays hidden.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public static class TrayIconPin
