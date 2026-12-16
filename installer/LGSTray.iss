@@ -55,7 +55,7 @@ Filename: "{app}\LGSTray.exe"; Description: "Launch LGSTray"; Flags: nowait post
 
 [UninstallRun]
 ; Stop only the copies running from this install, not other LGSTray builds on the machine.
-Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-Process LGSTray,LGSTrayHID -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{app}\*' }} | Stop-Process -Force"""; Flags: runhidden waituntilterminated; RunOnceId: "StopTray"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-Process LGSTray,LGSTrayHID -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{app}\*' } | Stop-Process -Force"""; Flags: runhidden waituntilterminated; RunOnceId: "StopTray"
 
 [UninstallDelete]
 Type: files; Name: "{app}\*.log"
