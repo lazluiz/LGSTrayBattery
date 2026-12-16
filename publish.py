@@ -3,9 +3,13 @@ import argparse
 import glob
 import os
 import os.path
+import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
+
+INSTALLER_SCRIPT = './installer/LGSTray.iss'
+INSTALLER_PROFILE = 'Standalone'
 
 PUB_PROFILES = [
     ('Standalone', '-standalone'),
@@ -32,6 +36,31 @@ def create_zip(zipPath, zipFolder):
     with zipfile.ZipFile(zipPath, 'w', zipfile.ZIP_DEFLATED) as zip:
         for file in file_list(zipFolder):
             zip.write(file, os.path.basename(file))
+
+def find_iscc():
+    found = shutil.which('ISCC') or shutil.which('iscc')
+    if found:
+        return found
+    for root in [os.environ.get('LOCALAPPDATA', ''), os.environ.get('ProgramFiles(x86)', ''), os.environ.get('ProgramFiles', '')]:
+        for sub in ['Programs/Inno Setup 6', 'Inno Setup 6']:
+            candidate = os.path.join(root, sub, 'ISCC.exe')
+            if root and os.path.isfile(candidate):
+                return candidate
+    return None
+
+def build_installer(publish_root):
+    iscc = find_iscc()
+    if iscc is None:
+        raise SystemExit('Inno Setup (ISCC.exe) not found; install it or pass --no-installer.')
+    source_dir = os.path.abspath(os.path.join(publish_root, INSTALLER_PROFILE))
+    output_dir = os.path.abspath(os.path.join(publish_root, '..'))
+    print("\n---")
+    print("Building installer ...")
+    subprocess.run(
+        [iscc, f'/DAppVersion={TARGET_VER}', f'/DSourceDir={source_dir}', f'/DOutputDir={output_dir}', INSTALLER_SCRIPT],
+        shell=False, check=True
+    )
+    print("---")
 
 class PublishHelper:
     def __init__(self, publish_root, no_zip):
@@ -68,7 +97,7 @@ class PublishHelper:
         self.zip_threads.append(p)
         print("---")
 
-def main(no_zip, version_suffix):
+def main(no_zip, no_installer, version_suffix):
     global TARGET_VER
     TARGET_VER += version_suffix
 
@@ -80,12 +109,16 @@ def main(no_zip, version_suffix):
 
     helper.join()
 
+    if not no_installer:
+        build_installer(publish_root)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         prog='publish.py',
         description='Publish helper'
     )
     parser.add_argument('--no-zip', action='store_true')
+    parser.add_argument('--no-installer', action='store_true')
     parser.add_argument('--version-suffix', default='')
 
     args = parser.parse_args()
