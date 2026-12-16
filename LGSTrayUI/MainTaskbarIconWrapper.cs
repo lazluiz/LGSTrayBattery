@@ -68,5 +68,7 @@ public class MainTaskbarIconWrapper : IDisposable
             _taskbarIcon?.Dispose();
             _taskbarIcon = null;
         }
+
+        TrayIconPinScheduler.Schedule();
     }
 }
