@@ -153,6 +153,9 @@ public class ArctisDeviceTests
     }
 
     [Fact]
+    public void PollsEveryTenSeconds() => Assert.Equal(TimeSpan.FromSeconds(10), ArctisDevice.PollPeriod);
+
+    [Fact]
     public void MakeIdentifier_PrefersSerial()
     {
         var container = Guid.Parse("0123456789abcdef0123456789abcdef");

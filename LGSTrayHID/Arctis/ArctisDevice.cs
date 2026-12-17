@@ -44,7 +44,7 @@ namespace LGSTrayHID
     /// </summary>
     public sealed class ArctisDevice : IDisposable
     {
-        public static readonly TimeSpan PollPeriod = TimeSpan.FromSeconds(60);
+        public static readonly TimeSpan PollPeriod = TimeSpan.FromSeconds(10);
 
         private const int ReadTimeoutMs = 1000;
         private const int MaxReportsPerQuery = 5;
@@ -129,7 +129,7 @@ namespace LGSTrayHID
             }
         }
 
-        /// <summary>Polls until cancelled or disposed: every 60 s after a good read, every RetryTime after a failed one.</summary>
+        /// <summary>Polls until cancelled or disposed: every 10 s after a good read, every RetryTime after a failed one.</summary>
         public async Task PollAsync(CancellationToken cancellationToken)
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cts.Token);

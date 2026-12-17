@@ -56,7 +56,7 @@ report `00 B0 00…`, then read 64 bytes:
   gives one, otherwise from the container id. The name is hard-coded per PID: `0x22A1` →
   "Arctis Nova 7P". Luiz decided this because the dongle's product string says "Arctis Nova 7".
   The type is `DeviceType.Headset`. `hasBattery` is true.
-- **Polling:** every 60 s, as Luiz decided. This is fixed for the headset and separate from the
+- **Polling:** every 10 s, as Luiz decided (first 60 s; changed to 10 s after the E2E run showed state changes lagging). This is fixed for the headset and separate from the
   native `PollPeriod`, because querying the dongle costs nothing. The reader also answers the
   tray's "refresh now" through `ForceBatteryUpdates`. Settings `Native.Enabled` and `DisabledDevices` apply as they do
   for Logitech devices.
