@@ -15,6 +15,10 @@ and the IPC layer don't change.
 
 **Spec:** `docs/superpowers/specs/2026-12-16-arctis-nova-battery-design.md`
 
+> **Changed during execution (the spec is current):** the poll is every 10 s, not 60 s;
+> charging at 100% stays CHARGING (the headset has no full state); each query first drains
+> reports already queued on the handle; the tray saves battery history at most once a minute.
+
 ## Global Constraints
 
 - Only PID `0x22A1`, on interface number 3 with usage page `0xFFC0`. Its name is "Arctis Nova 7P".
