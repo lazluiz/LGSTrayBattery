@@ -56,6 +56,9 @@ Display the current battery percentage as a number.
 
 *Icon changes to reflect current charging status*
 
+### SteelSeries Arctis Nova 7P
+The native helper also reads the battery of a SteelSeries Arctis Nova 7P through its wireless dongle (USB `1038:22A1`), every 60 seconds, alongside SteelSeries GG. It shows as a headset with its charge and charging state, and as "last seen" while the headset is off or the dongle is unplugged.
+
 ### Http/Web "server" api
 By default the running of the http server is enabled. The IP address and port used for bindings are under `addr` and `port` respectively with the defaults being `localhost` and `12321`.
 
