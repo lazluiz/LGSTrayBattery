@@ -137,7 +137,7 @@ namespace LGSTrayUI
             var maxGap = TimeSpan.FromSeconds(_nativeSettings.PollPeriod + _nativeSettings.RetryTime * 3);
             if (DrainEstimator.Observe(history, message.batteryPercentage, message.powerSupplyStatus, message.updateTime, maxGap))
             {
-                _historyStore.Save();
+                _historyStore.SaveIfDue(DateTimeOffset.Now);
             }
             device.TimeLeft = DrainEstimator.TimeLeft(history, message.batteryPercentage);
         }

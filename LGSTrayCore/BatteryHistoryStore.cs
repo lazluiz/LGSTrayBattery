@@ -11,7 +11,15 @@ namespace LGSTrayCore
         public static string DefaultPath { get; } = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LGSTray", "battery-history.json");
 
+        /// <summary>
+        /// The shortest time between two writes from <see cref="SaveIfDue"/>. A device polled every
+        /// few seconds changes its history on each reading; a minute of use time is all a closed
+        /// tray can lose.
+        /// </summary>
+        public static readonly TimeSpan MinSaveInterval = TimeSpan.FromMinutes(1);
+
         private Dictionary<string, DeviceDrainHistory>? _histories;
+        private DateTimeOffset? _lastSave;
 
         public DeviceDrainHistory Get(string deviceId)
         {
@@ -22,6 +30,15 @@ namespace LGSTrayCore
                 _histories[deviceId] = history;
             }
             return history;
+        }
+
+        /// <summary>Saves unless the last save from here was under <see cref="MinSaveInterval"/> ago; true when it saved.</summary>
+        public bool SaveIfDue(DateTimeOffset now)
+        {
+            if (_lastSave is DateTimeOffset last && now - last < MinSaveInterval) { return false; }
+            _lastSave = now;
+            Save();
+            return true;
         }
 
         public void Save()

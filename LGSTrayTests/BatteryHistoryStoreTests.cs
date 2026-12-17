@@ -92,4 +92,20 @@ public sealed class BatteryHistoryStoreTests : IDisposable
         var store = new BatteryHistoryStore(FilePath);
         Assert.Same(store.Get("dev-1"), store.Get("dev-1"));
     }
+
+    [Fact]
+    public void SaveIfDue_WritesAtMostOncePerInterval()
+    {
+        // The headset reports every 10 s; rewriting the file on each reading is ~360 writes an hour.
+        var store = new BatteryHistoryStore(FilePath);
+        store.Get("dev-1").AnchorLevel = 80;
+        Assert.True(store.SaveIfDue(T0));
+
+        store.Get("dev-1").AnchorLevel = 70;
+        Assert.False(store.SaveIfDue(T0 + TimeSpan.FromSeconds(30)));
+        Assert.Equal(80, new BatteryHistoryStore(FilePath).Get("dev-1").AnchorLevel);
+
+        Assert.True(store.SaveIfDue(T0 + BatteryHistoryStore.MinSaveInterval));
+        Assert.Equal(70, new BatteryHistoryStore(FilePath).Get("dev-1").AnchorLevel);
+    }
 }

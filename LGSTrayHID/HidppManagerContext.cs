@@ -3,6 +3,7 @@ using static LGSTrayHID.HidApi.HidApiWinApi;
 using static LGSTrayHID.HidApi.HidApiHotPlug;
 using LGSTrayHID.HidApi;
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using LGSTrayPrimitives.MessageStructs;
 
 namespace LGSTrayHID
@@ -17,14 +18,23 @@ namespace LGSTrayHID
         /// <see cref="HidDeviceInfo"/> hidapi passes belongs to hidapi, and nothing guarantees it
         /// outlives the callback.
         /// </summary>
-        private readonly record struct PendingInterface(string Path, HidppMessageType MessageType);
+        /// <remarks>
+        /// <paramref name="ArctisProductId"/> is non-zero for a SteelSeries Arctis status interface,
+        /// which is read by <see cref="ArctisDevice"/> rather than as HID++.
+        /// </remarks>
+        private readonly record struct PendingInterface(string Path, HidppMessageType MessageType, ushort ArctisProductId = 0, string? Serial = null);
 
         private readonly ContainerRegistry _registry = new();
         private readonly BlockingCollection<PendingInterface> _deviceQueue = [];
 
+        /// <summary>Arctis headsets by interface path.</summary>
+        private readonly ConcurrentDictionary<string, ArctisDevice> _arctis = [];
+
         // Keep the delegates alive for as long as hidapi may call them.
         private unsafe HidApiHotPlugEventCallbackFn? _arrivedCallback;
         private unsafe HidApiHotPlugEventCallbackFn? _leftCallback;
+        private unsafe HidApiHotPlugEventCallbackFn? _arctisArrivedCallback;
+        private unsafe HidApiHotPlugEventCallbackFn? _arctisLeftCallback;
 
         public delegate void HidppDeviceEventHandler(IPCMessageType messageType, IPCMessage message);
 
@@ -105,6 +115,76 @@ namespace LGSTrayHID
             }
         }
 
+        private unsafe int EnqueueArctis(HidHotPlugCallbackHandle _, HidDeviceInfo* device, HidApiHotPlugEvent hidApiHotPlugEvent, nint __)
+        {
+            try
+            {
+                if (hidApiHotPlugEvent == HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_ARRIVED
+                    && ArctisModels.IsStatusInterface((*device).ProductId, (*device).InterfaceNumber, (*device).UsagePage))
+                {
+                    string? serial = Marshal.PtrToStringUni((nint)(*device).SerialNumber);
+                    _deviceQueue.Add(new((*device).GetPath(), HidppMessageType.NONE, (*device).ProductId, serial));
+                }
+            }
+            catch (Exception ex)
+            {
+                HelperLog.Error("arctis arrived", ex);
+            }
+
+            return 0;
+        }
+
+        private void InitArctis(PendingInterface pending)
+        {
+            string name = ArctisModels.Name(pending.ArctisProductId)!;
+            HidDevicePtr dev = HidOpenPath(pending.Path);
+            if (dev == IntPtr.Zero)
+            {
+                HelperLog.Write($"Could not open {name} at {pending.Path}");
+                return;
+            }
+
+            _ = HidWinApiGetContainerId(dev, out Guid containerId);
+            var device = new ArctisDevice(
+                new HidArctisTransport(dev),
+                ArctisDevice.MakeIdentifier(pending.Serial, containerId),
+                name,
+                "steelseries:" + containerId,
+                SignalDeviceEvent,
+                GlobalSettings.settings.DisabledDevices);
+            HelperLog.Write($"{name} {pending.Path} container {containerId} id {device.Identifier}");
+
+            if (device.Disabled)
+            {
+                HelperLog.Write($"{name} is marked as disabled");
+                device.Dispose();
+                return;
+            }
+
+            if (_arctis.TryRemove(pending.Path, out var previous)) { previous.Dispose(); }
+            _arctis[pending.Path] = device;
+            _ = SafeTask.Run(() => device.PollAsync(CancellationToken.None), $"poll {name}");
+        }
+
+        private unsafe int ArctisLeft(HidHotPlugCallbackHandle _, HidDeviceInfo* deviceInfo, HidApiHotPlugEvent hidApiHotPlugEvent, nint __)
+        {
+            try
+            {
+                if (_arctis.TryRemove((*deviceInfo).GetPath(), out var device))
+                {
+                    HelperLog.Write($"Arctis {device.Identifier} left");
+                    device.Dispose();
+                    SignalDeviceEvent(IPCMessageType.SOURCE_LOST, new SourceLostMessage(device.Identifier, device.SourceKey, DateTimeOffset.Now));
+                }
+            }
+            catch (Exception ex)
+            {
+                HelperLog.Error("arctis left", ex);
+            }
+
+            return 0;
+        }
+
         private unsafe int DeviceLeft(HidHotPlugCallbackHandle callbackHandle, HidDeviceInfo* deviceInfo, HidApiHotPlugEvent hidApiHotPlugEvent, nint userData)
         {
             try
@@ -133,7 +213,14 @@ namespace LGSTrayHID
                 {
                     try
                     {
-                        await InitDevice(pending);
+                        if (pending.ArctisProductId != 0)
+                        {
+                            InitArctis(pending);
+                        }
+                        else
+                        {
+                            await InitDevice(pending);
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -148,6 +235,11 @@ namespace LGSTrayHID
                 _leftCallback = DeviceLeft;
                 HidHotplugRegisterCallback(0x046D, 0x00, HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_ARRIVED, HidApiHotPlugFlag.HID_API_HOTPLUG_ENUMERATE, _arrivedCallback, IntPtr.Zero, (int*)IntPtr.Zero);
                 HidHotplugRegisterCallback(0x046D, 0x00, HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_LEFT, HidApiHotPlugFlag.NONE, _leftCallback, IntPtr.Zero, (int*)IntPtr.Zero);
+
+                _arctisArrivedCallback = EnqueueArctis;
+                _arctisLeftCallback = ArctisLeft;
+                HidHotplugRegisterCallback(ArctisModels.VendorId, 0x00, HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_ARRIVED, HidApiHotPlugFlag.HID_API_HOTPLUG_ENUMERATE, _arctisArrivedCallback, IntPtr.Zero, (int*)IntPtr.Zero);
+                HidHotplugRegisterCallback(ArctisModels.VendorId, 0x00, HidApiHotPlugEvent.HID_API_HOTPLUG_EVENT_DEVICE_LEFT, HidApiHotPlugFlag.NONE, _arctisLeftCallback, IntPtr.Zero, (int*)IntPtr.Zero);
             }
         }
 
@@ -161,6 +253,8 @@ namespace LGSTrayHID
 
                 await Task.WhenAll(tasks);
             }
+
+            await Task.WhenAll(_arctis.Values.Select(device => Task.Run(device.PollOnce)));
         }
     }
 }
