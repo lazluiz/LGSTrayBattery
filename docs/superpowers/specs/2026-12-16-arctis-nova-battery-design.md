@@ -60,7 +60,7 @@ report `00 B0 00…`, then read 64 bytes:
   native `PollPeriod`, because querying the dongle costs nothing. The reader also answers the
   tray's "refresh now" through `ForceBatteryUpdates`. Settings `Native.Enabled` and `DisabledDevices` apply as they do
   for Logitech devices.
-- **States:** status 3 → discharging at byte 2's %. Status 1 → charging (full at 100%). Status 0
+- **States:** status 3 → discharging at byte 2's %. Status 1 → charging, at any % (the headset has no "full" state; at 100% on the cable GG also shows charging). Status 0
   → `SourceLostMessage` for the device's source, so the tray shows "last seen" with the last real
   reading. The next status 1 or 3 posts an update and the device is live again. Dongle unplugged
   → the hotplug left callback → `SourceLostMessage`.

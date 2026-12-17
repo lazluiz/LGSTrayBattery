@@ -31,7 +31,6 @@ namespace LGSTrayHID
 
         public static PowerSupplyStatus ToPowerStatus(ArctisReading reading) => reading switch
         {
-            { State: ArctisState.Charging, Percent: >= 100 } => PowerSupplyStatus.POWER_SUPPLY_STATUS_FULL,
             { State: ArctisState.Charging } => PowerSupplyStatus.POWER_SUPPLY_STATUS_CHARGING,
             _ => PowerSupplyStatus.POWER_SUPPLY_STATUS_DISCHARGING,
         };

@@ -31,7 +31,8 @@ public class ArctisRepliesTests
     {
         Assert.Equal(PowerSupplyStatus.POWER_SUPPLY_STATUS_DISCHARGING, ArctisReplies.ToPowerStatus(new(ArctisState.OnBattery, 73)));
         Assert.Equal(PowerSupplyStatus.POWER_SUPPLY_STATUS_CHARGING, ArctisReplies.ToPowerStatus(new(ArctisState.Charging, 75)));
-        Assert.Equal(PowerSupplyStatus.POWER_SUPPLY_STATUS_FULL, ArctisReplies.ToPowerStatus(new(ArctisState.Charging, 100)));
+        // The headset has no "full" state; at 100% on the cable it still says charging, as GG shows.
+        Assert.Equal(PowerSupplyStatus.POWER_SUPPLY_STATUS_CHARGING, ArctisReplies.ToPowerStatus(new(ArctisState.Charging, 100)));
     }
 
     [Fact]
