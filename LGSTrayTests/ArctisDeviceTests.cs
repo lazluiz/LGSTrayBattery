@@ -13,11 +13,18 @@ public class ArctisDeviceTests
     private sealed class FakeTransport : IArctisTransport
     {
         public readonly Queue<byte[]?> Replies = new();
+        /// <summary>Reports the device sends only once it has been written to.</summary>
+        public readonly Queue<byte[]?> AfterWrite = new();
         public readonly List<byte[]> Writes = [];
         public bool WriteOk = true;
         public bool Disposed;
 
-        public bool Write(byte[] report) { Writes.Add(report); return WriteOk; }
+        public bool Write(byte[] report)
+        {
+            Writes.Add(report);
+            while (AfterWrite.Count > 0) { Replies.Enqueue(AfterWrite.Dequeue()); }
+            return WriteOk;
+        }
         public byte[]? Read(int timeoutMs) => Replies.Count > 0 ? Replies.Dequeue() : null;
         public void Dispose() => Disposed = true;
     }
@@ -30,7 +37,7 @@ public class ArctisDeviceTests
 
     private bool Poll(ArctisDevice device, params byte[][] replies)
     {
-        foreach (var r in replies) { _transport.Replies.Enqueue(r); }
+        foreach (var r in replies) { _transport.AfterWrite.Enqueue(r); }
         return device.PollOnce();
     }
 
@@ -87,6 +94,20 @@ public class ArctisDeviceTests
         var device = Make();
         Assert.True(Poll(device, [0xc0, 0x01], [0xd1, 0x02], OnBattery73));
         Assert.Equal(73.0, Assert.IsType<UpdateMessage>(_posted[1].Message).batteryPercentage);
+    }
+
+    [Fact]
+    public void DrainsStaleReportsBeforeQuery()
+    {
+        // Windows hands every open handle each input report, including replies to GG's own
+        // queries, so old readings wait in the buffer ahead of the answer to ours.
+        var device = Make();
+        _transport.Replies.Enqueue(OnBattery73);
+        _transport.Replies.Enqueue(OnBattery73);
+        Assert.True(Poll(device, Charging75));
+
+        var update = Assert.IsType<UpdateMessage>(_posted[1].Message);
+        Assert.Equal((75.0, PowerSupplyStatus.POWER_SUPPLY_STATUS_CHARGING), (update.batteryPercentage, update.powerSupplyStatus));
     }
 
     [Fact]

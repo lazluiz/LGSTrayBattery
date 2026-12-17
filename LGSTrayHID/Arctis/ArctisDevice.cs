@@ -49,6 +49,10 @@ namespace LGSTrayHID
         private const int ReadTimeoutMs = 1000;
         private const int MaxReportsPerQuery = 5;
 
+        // Windows hands every open handle each input report, so replies to GG's queries pile up
+        // in ours between polls; the buffer holds 32 by default. Drop them before asking.
+        private const int MaxStaleReports = 64;
+
         private readonly IArctisTransport _transport;
         private readonly string _name;
         private readonly Action<IPCMessageType, IPCMessage> _publish;
@@ -83,6 +87,8 @@ namespace LGSTrayHID
             lock (_lock)
             {
                 if (_disposed || Disabled) { return false; }
+
+                for (int i = 0; i < MaxStaleReports && _transport.Read(0) != null; i++) { }
 
                 var query = new byte[65];
                 query[1] = ArctisReplies.StatusCommand;
